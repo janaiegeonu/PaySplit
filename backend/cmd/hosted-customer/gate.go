@@ -152,9 +152,32 @@ func (l *limiter) allow(now time.Time) bool {
 	l.count++
 	return true
 }
-func gate(next http.Handler, health http.Handler, origins map[string]bool, emails map[string]bool) http.Handler {
+
+// Only the specific authenticated KYC routes can be enabled; no financial routes.
+func kycRoute(method, path string) bool {
+	switch path {
+	case "/api/kyc/status", "/api/kyc/eligibility":
+		return method == http.MethodGet
+	case "/api/kyc/start", "/api/kyc/refresh", "/api/kyc/match-identity", "/api/kyc/finalize":
+		return method == http.MethodPost
+	}
+	return false
+}
+func hostedKYCEnabled(raw string) (bool, error) {
+	switch raw {
+	case "", "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, errors.New("ENABLE_HOSTED_BYTID_KYC must be 0 or 1")
+	}
+}
+func gate(next http.Handler, health http.Handler, origins map[string]bool, emails map[string]bool, kycEnabled ...bool) http.Handler {
 	lim := &limiter{}
 	budget := &mailBudget{}
+	kycLim := &limiter{}
+	allowKYC := len(kycEnabled) == 1 && kycEnabled[0]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, private")
 		w.Header().Set("CDN-Cache-Control", "no-store")
@@ -168,13 +191,17 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 			health.ServeHTTP(w, r)
 			return
 		}
-		if !routeAllowed(r.Method, r.URL.Path) || r.URL.RawPath != "" {
+		if (!routeAllowed(r.Method, r.URL.Path) && !(allowKYC && kycRoute(r.Method, r.URL.Path))) || r.URL.RawPath != "" {
 			http.NotFound(w, r)
 			return
 		}
 		origin := r.Header.Values("Origin")
 		if len(origin) > 1 || (len(origin) == 1 && !origins[origin[0]]) || (r.Method != "GET" && len(origin) != 1) {
 			http.Error(w, "Origin not allowed", 403)
+			return
+		}
+		if allowKYC && kycRoute(r.Method, r.URL.Path) && r.Method == http.MethodPost && !kycLim.allow(time.Now()) {
+			http.Error(w, "Verification request limit reached; try again later", 429)
 			return
 		}
 		p := r.URL.Path

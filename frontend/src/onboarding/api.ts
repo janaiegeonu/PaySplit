@@ -12,7 +12,7 @@ export async function call(op:keyof typeof routes,body?:unknown,signal?:AbortSig
  const method=body===undefined?'GET':op==='profile'?'PUT':'POST'; let r:Response;
  try{r=await fetch(routes[op],{method,credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})})}catch(e){if(signal?.aborted)throw e;throw new SetupError(0,'Cannot connect to PaySplit. Check that both servers are running.')}
  let data:unknown;try{if(r.headers.get('content-type')?.includes('application/json'))data=await r.json()}catch{/* reject invalid response */}
- if(!r.ok){const message=op==='start'?'Could not open identity verification. Check your saved status before trying again.':op==='verify'?'The verification link could not be confirmed. It may be expired or already used.':data&&typeof data==='object'&&'error' in data&&typeof data.error==='string'?data.error:`Request failed (HTTP ${r.status}).`;throw new SetupError(r.status,message)}
+ if(!r.ok){const message=op==='start'?(r.status===429?'Verification attempt limit reached. Try again later.':'Could not open identity verification. Check your saved status before trying again.'):op==='verify'?'The verification link could not be confirmed. It may be expired or already used.':data&&typeof data==='object'&&'error' in data&&typeof data.error==='string'?data.error:`Request failed (HTTP ${r.status}).`;throw new SetupError(r.status,message)}
  if(!data||typeof data!=='object'||Array.isArray(data))throw new SetupError(0,'Unexpected API response. Check the backend connection.');return data
 }
 export type Profile={countryCode:string;phoneNumber:string;profileComplete:boolean}

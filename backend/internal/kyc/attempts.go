@@ -43,9 +43,10 @@ var (
 
 // SessionService manages hosted KYC verification attempts.
 type SessionService struct {
-	pool      *pgxpool.Pool
-	provider  HostedProvider
-	encryptor *security.Encryptor
+	pool             *pgxpool.Pool
+	provider         HostedProvider
+	encryptor        *security.Encryptor
+	hostedAssessment bool
 }
 
 // HostedSession contains the information required
@@ -318,7 +319,12 @@ func (s *SessionService) reserveAttempt(
 	selectedType string,
 ) (*reservation, error) {
 
-	tx, err := s.pool.Begin(ctx)
+	opts := pgx.TxOptions{}
+	// The quota read after the advisory lock must see committed reservations.
+	if s.hostedAssessment {
+		opts.IsoLevel = pgx.ReadCommitted
+	}
+	tx, err := s.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -545,6 +551,13 @@ func (s *SessionService) reserveAttempt(
 		return nil, ErrReconciliationRequired
 	}
 
+	// Limit NEW provider sessions, not resuming a previously issued link.
+	// The transaction-scoped advisory lock serializes quota reservation across instances.
+	if s.hostedAssessment {
+		if err := reserveHostedAttemptBudget(ctx, tx, userID); err != nil {
+			return nil, err
+		}
+	}
 	attemptID := uuid.New()
 
 	reference := "paysplit-kyc-" + attemptID.String()

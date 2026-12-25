@@ -148,6 +148,9 @@ func (h *SessionHandler) Start(
 				"error": err.Error(),
 			})
 
+		case errors.Is(err, ErrHostedAttemptLimit):
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+
 		case errors.Is(err, ErrVerificationUnavailable):
 
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
