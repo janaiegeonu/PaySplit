@@ -1,0 +1,166 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A bounded assessment-only gate. No public registration, payment or admin routes.
+func httpsOrigin(raw string) (string, error) {
+	u, e := url.Parse(raw)
+	if e != nil || u == nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || u.Port() != "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.Host != strings.ToLower(u.Host) || !strings.Contains(u.Hostname(), ".") {
+		return "", errors.New("HTTPS origin required (no trailing slash)")
+	}
+	return u.String(), nil
+}
+func allowedEmails(raw string) (map[string]bool, error) {
+	m := map[string]bool{}
+	for _, s := range strings.Split(raw, ",") {
+		s = strings.ToLower(strings.TrimSpace(s))
+		a, e := mail.ParseAddress(s)
+		if e != nil || a.Address != s || len(s) > 254 {
+			return nil, errors.New("valid assessment emails required")
+		}
+		m[s] = true
+	}
+	if len(m) == 0 || len(m) > 10 {
+		return nil, errors.New("one to ten assessment emails required")
+	}
+	return m, nil
+}
+func routeAllowed(method, path string) bool {
+	switch path {
+	case "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/resend-verification", "/api/auth/verify-email/confirm":
+		return method == "POST"
+	case "/api/auth/verify-email":
+		return method == "GET" || method == "POST"
+	case "/api/auth/me":
+		return method == "GET"
+	case "/api/profile", "/api/profile/":
+		return method == "GET" || method == "PUT"
+	case "/api/wallets":
+		return method == "GET" || method == "POST"
+	}
+	if strings.HasPrefix(path, "/api/wallets/") {
+		p := strings.Split(strings.TrimPrefix(path, "/api/wallets/"), "/")
+		if len(p) == 1 && len(p[0]) == 36 {
+			return method == "GET" || method == "PUT"
+		}
+		if len(p) == 2 && len(p[0]) == 36 && p[1] == "activity" {
+			return method == "GET"
+		}
+	}
+	return false
+}
+
+type limiter struct {
+	mu    sync.Mutex
+	start time.Time
+	count int
+}
+
+func (l *limiter) allow(now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.start.IsZero() || now.Sub(l.start) >= time.Minute {
+		l.start = now
+		l.count = 0
+	}
+	if l.count >= 15 {
+		return false
+	}
+	l.count++
+	return true
+}
+func gate(next http.Handler, health http.Handler, origins map[string]bool, emails map[string]bool) http.Handler {
+	lim := &limiter{}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, private")
+		w.Header().Set("CDN-Cache-Control", "no-store")
+		w.Header().Set("Vercel-CDN-Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+		if r.URL.Path == "/health" || r.URL.Path == "/ready" {
+			health.ServeHTTP(w, r)
+			return
+		}
+		if !routeAllowed(r.Method, r.URL.Path) || r.URL.RawPath != "" {
+			http.NotFound(w, r)
+			return
+		}
+		origin := r.Header.Values("Origin")
+		if len(origin) > 1 || (len(origin) == 1 && !origins[origin[0]]) || (r.Method != "GET" && len(origin) != 1) {
+			http.Error(w, "Origin not allowed", 403)
+			return
+		}
+		p := r.URL.Path
+		if p == "/api/auth/register" || p == "/api/auth/login" || p == "/api/auth/resend-verification" {
+			if !lim.allow(time.Now()) {
+				http.Error(w, "Try again later", 429)
+				return
+			}
+			mt, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if e != nil || mt != "application/json" {
+				http.Error(w, "JSON required", 415)
+				return
+			}
+			raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 16384))
+			r.Body.Close()
+			if e != nil {
+				http.Error(w, "Invalid request", 400)
+				return
+			}
+			d := json.NewDecoder(bytes.NewReader(raw))
+			t, e := d.Token()
+			if e != nil || t != json.Delim('{') {
+				http.Error(w, "Invalid request", 400)
+				return
+			}
+			seen := map[string]bool{}
+			email := ""
+			for d.More() {
+				k, e := d.Token()
+				s, ok := k.(string)
+				if e != nil || !ok || seen[strings.ToLower(s)] {
+					http.Error(w, "Invalid request", 400)
+					return
+				}
+				seen[strings.ToLower(s)] = true
+				var v json.RawMessage
+				if d.Decode(&v) != nil {
+					http.Error(w, "Invalid request", 400)
+					return
+				}
+				if strings.EqualFold(s, "email") {
+					if s != "email" || json.Unmarshal(v, &email) != nil {
+						http.Error(w, "Invalid request", 400)
+						return
+					}
+				}
+			}
+			if t, e = d.Token(); e != nil || t != json.Delim('}') {
+				http.Error(w, "Invalid request", 400)
+				return
+			}
+			var extra any
+			if d.Decode(&extra) != io.EOF || !emails[strings.ToLower(strings.TrimSpace(email))] {
+				http.Error(w, "Assessment access restricted", 403)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+		next.ServeHTTP(w, r)
+	})
+}

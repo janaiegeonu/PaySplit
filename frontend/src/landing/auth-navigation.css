@@ -1,0 +1,6 @@
+@view-transition { navigation: auto; }
+::view-transition-old(root){animation:ps-route-exit .20s ease both}
+::view-transition-new(root){animation:ps-route-enter .35s cubic-bezier(.2,.75,.25,1) both}
+@keyframes ps-route-exit{to{opacity:0;transform:translateX(-7px)}}
+@keyframes ps-route-enter{from{opacity:0;transform:translateX(9px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){::view-transition-old(root),::view-transition-new(root){animation:none!important}}

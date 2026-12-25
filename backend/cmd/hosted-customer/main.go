@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/janaiegeonu/PaySplit/backend/integrations/brevo"
+	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/users"
+	"github.com/janaiegeonu/PaySplit/backend/internal/wallets"
+	"log"
+	"net/http"
+	"os"
+	"time"
+)
+
+func main() {
+	if os.Getenv("APP_ENV") != "hosted_customer" {
+		log.Fatal("APP_ENV must be hosted_customer")
+	}
+	origin, e := httpsOrigin(os.Getenv("APP_BASE_URL"))
+	if e != nil {
+		log.Fatal(e)
+	}
+	emails, e := allowedEmails(os.Getenv("ASSESSMENT_ALLOWED_EMAILS"))
+	if e != nil {
+		log.Fatal(e)
+	}
+	uri, e := normalizeURI(os.Getenv("HOSTED_CUSTOMER_DATABASE_URL"))
+	if e != nil {
+		log.Fatal("Invalid assessment database URI")
+	}
+	cfg, e := pgxpool.ParseConfig(uri)
+	if e != nil {
+		log.Fatal("Invalid assessment database config")
+	}
+	c := cfg.ConnConfig
+	if c.Database != assessmentDB || !neonHost.MatchString(c.Host) || c.Port != 5432 || c.TLSConfig == nil || c.TLSConfig.InsecureSkipVerify || c.TLSConfig.ServerName != c.Host || len(c.Fallbacks) != 0 {
+		log.Fatal("Assessment database TLS configuration refused")
+	}
+	cfg.MaxConns = 5
+	c.ConnectTimeout = 5 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, e := pgxpool.NewWithConfig(ctx, cfg)
+	if e != nil {
+		log.Fatal("Database pool unavailable")
+	}
+	defer pool.Close()
+	check := func(ctx context.Context) error {
+		var name string
+		var version int64
+		e := pool.QueryRow(ctx, `SELECT current_database(), COALESCE(MAX(version_id),0) FROM public.goose_db_version WHERE is_applied`).Scan(&name, &version)
+		if e != nil || name != assessmentDB || version != assessmentVersion {
+			return errors.New("Assessment schema unavailable")
+		}
+		return nil
+	}
+	if check(ctx) != nil {
+		log.Fatal("Assessment schema check failed")
+	}
+	mailer, e := brevo.NewHTTPSender(os.Getenv("BREVO_API_KEY"), os.Getenv("BREVO_SENDER_EMAIL"), os.Getenv("BREVO_SENDER_NAME"), origin)
+	if e != nil {
+		log.Fatal(e)
+	}
+	router := chi.NewRouter()
+	h := auth.NewHandler(auth.NewService(pool), mailer, auth.CookieConfig{Name: "__Host-paysplit_session", Secure: true})
+	h.RegisterRoutes(router)
+	users.NewHandler(users.NewService(pool)).RegisterRoutes(router, h.RequireAuth)
+	if e = wallets.RegisterRoutes(router, pool, h.RequireAuth); e != nil {
+		log.Fatal("Wallet routes unavailable")
+	}
+	port, e := listenPort(os.Getenv("PORT"))
+	if e != nil {
+		log.Fatal(e)
+	}
+	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
+	log.Print("PaySplit hosted customer API: restricted assessment access; no financial or admin routes")
+	if e = srv.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
+		log.Fatal("Server stopped")
+	}
+}

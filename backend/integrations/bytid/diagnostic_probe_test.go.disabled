@@ -1,0 +1,82 @@
+package bytid
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBytidReadOnlyConnectivity(t *testing.T) {
+	key := os.Getenv("BYTID_DIAGNOSTIC_KEY")
+
+	if !strings.HasPrefix(key, "uvk_test_") {
+		t.Fatal("A valid sandbox API key is required")
+	}
+
+	client, err := NewClient(Config{
+		Environment: "sandbox",
+		BaseURL:     "https://api.bytid.com/v1",
+		APIKey:      key,
+	})
+
+	if err != nil {
+		t.Fatalf("Client configuration failed: %T", err)
+	}
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		40*time.Second,
+	)
+	defer cancel()
+
+	result, err := client.GetVerification(
+		ctx,
+		"befb0c7d-4d9b-41a2-96b2-aedeb23b2088",
+	)
+
+	if err != nil {
+		for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+			t.Logf("Error type: %T", cause)
+		}
+
+		var dnsErr *net.DNSError
+		var netErr net.Error
+		var apiErr *APIError
+
+		switch {
+		case errors.As(err, &dnsErr):
+			t.Log("Diagnosis: DNS resolution failure")
+
+		case errors.As(err, &apiErr):
+			t.Logf("Provider HTTP status: %d", apiErr.HTTPStatus)
+
+		case errors.As(err, &netErr):
+			t.Logf("Network error, timeout: %t", netErr.Timeout())
+
+		default:
+			t.Log("Unclassified provider client error")
+		}
+
+		t.Fatal("Bytid connectivity test failed")
+	}
+
+	if result == nil {
+		t.Fatal("Empty provider response")
+	}
+
+	t.Logf("Provider ID: %s", result.ID)
+	t.Logf("Environment: %s", result.Environment)
+	t.Logf("Status: %s", result.Status)
+
+	if result.Environment != "test" {
+		t.Fatal("Unexpected environment")
+	}
+
+	if result.Status != "completed" {
+		t.Fatal("Unexpected verification status")
+	}
+}

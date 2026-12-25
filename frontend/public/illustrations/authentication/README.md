@@ -1,0 +1,1 @@
+Optional local WebP artwork: register.webp, login.webp, verify.webp. Recommended 1200 x 800, muted teal/sand editorial cartoon art, under 150 KB. When absent, the approved landing payday-story.webp is used. No remote assets are requested.
