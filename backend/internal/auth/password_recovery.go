@@ -172,7 +172,11 @@ func issueRecoveryInTx(ctx context.Context, tx pgx.Tx, email string) (string, er
 	return raw, nil
 }
 func resetRecoveryInTx(ctx context.Context, tx pgx.Tx, digest, allowed, newPassword string) (string, error) {
-	if !passwordChangeValid(newPassword) {
+	return resetRecoveryInTxAllowed(ctx, tx, digest, func(email string) bool { return strings.EqualFold(email, allowed) }, newPassword)
+}
+
+func resetRecoveryInTxAllowed(ctx context.Context, tx pgx.Tx, digest string, allowed func(string) bool, newPassword string) (string, error) {
+	if allowed == nil || !passwordChangeValid(newPassword) {
 		return "", errRecoveryInvalid
 	}
 	var id uuid.UUID
@@ -191,7 +195,7 @@ func resetRecoveryInTx(ctx context.Context, tx pgx.Tx, digest, allowed, newPassw
 	if e != nil {
 		return "", e
 	}
-	if !strings.EqualFold(email, allowed) {
+	if !allowed(email) {
 		return "", errRecoveryInvalid
 	}
 	var fingerprint string

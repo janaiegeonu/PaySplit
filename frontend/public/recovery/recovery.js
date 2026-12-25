@@ -16,7 +16,7 @@
  }
  async function send(form,path,body){
   if(busy)return null;busy=true;const controls=Array.from(form.querySelectorAll('button,input'));controls.forEach(c=>c.disabled=true);report('');
-  try{const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body)});let data;try{data=await r.json()}catch{throw new Error('Recovery is unavailable. Check that the backend is running and recovery is enabled.')}if(!r.ok)throw new Error(typeof data.error==='string'?data.error:'Recovery could not be completed.');return data}
+  try{const r=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body)});let data;try{data=await r.json()}catch{throw new Error(r.status===429?'Too many requests. Please try again later.':'Recovery is unavailable. Please try again later.') }if(!r.ok)throw new Error(typeof data.error==='string'?data.error:'Recovery could not be completed.');return data}
   catch(e){report(e instanceof Error?e.message:'Connection failed. Try again.',true);return null}
   finally{busy=false;controls.forEach(c=>c.disabled=false)}
  }

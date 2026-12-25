@@ -110,7 +110,7 @@ func routeAllowed(method, path string) bool {
 	}
 
 	switch path {
-	case "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/resend-verification", "/api/auth/verify-email/confirm":
+	case "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/resend-verification", "/api/auth/verify-email/confirm", "/api/auth/recovery/request", "/api/auth/recovery/reset":
 		return method == "POST"
 	case "/api/auth/verify-email":
 		return method == "GET" || method == "POST"
@@ -178,7 +178,11 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 			return
 		}
 		p := r.URL.Path
-		if p == "/api/auth/register" || p == "/api/auth/login" || p == "/api/auth/resend-verification" {
+		if p == "/api/auth/recovery/reset" && !lim.allow(time.Now()) {
+			http.Error(w, "Try again later", 429)
+			return
+		}
+		if p == "/api/auth/register" || p == "/api/auth/login" || p == "/api/auth/resend-verification" || p == "/api/auth/recovery/request" {
 			if !lim.allow(time.Now()) {
 				http.Error(w, "Try again later", 429)
 				return
@@ -231,7 +235,7 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 				http.Error(w, "Assessment access restricted", 403)
 				return
 			}
-			if emails["*"] && p != "/api/auth/login" && !budget.allow(time.Now()) {
+			if (emails["*"] || p == "/api/auth/recovery/request") && p != "/api/auth/login" && !budget.allow(time.Now()) {
 				http.Error(w, "Registration or verification request limit reached; try again later", 429)
 				return
 			}

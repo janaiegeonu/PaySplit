@@ -64,7 +64,10 @@ func TestRecoveryPostgres(t *testing.T) {
 	if _, e = resetRecoveryInTx(ctx, tx, digest, "other@example.invalid", next); !errors.Is(e, errRecoveryInvalid) {
 		t.Fatal("recipient binding", e)
 	}
-	if _, e = resetRecoveryInTx(ctx, tx, digest, email, next); e != nil {
+	if _, e = resetRecoveryInTxAllowed(ctx, tx, digest, func(string) bool { return false }, next); !errors.Is(e, errRecoveryInvalid) {
+		t.Fatal("hosted denied recipient", e)
+	}
+	if _, e = resetRecoveryInTxAllowed(ctx, tx, digest, func(candidate string) bool { return candidate == email }, next); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = resetRecoveryInTx(ctx, tx, digest, email, old); !errors.Is(e, errRecoveryInvalid) {

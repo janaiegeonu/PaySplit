@@ -71,6 +71,9 @@ func main() {
 	router := chi.NewRouter()
 	h := auth.NewHandler(auth.NewService(pool), mailer, auth.CookieConfig{Name: "__Host-paysplit_session", Secure: true})
 	h.RegisterRoutes(router)
+	if e = h.RegisterHostedRecoveryRoutes(router, "hosted_customer", origin, func(email string) bool { return emailPermitted(emails, email) }, mailer); e != nil {
+		log.Fatal("Hosted recovery routes unavailable")
+	}
 	requireApproved := func(next http.Handler) http.Handler {
 		return h.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			u, ok := auth.UserFromContext(r.Context())

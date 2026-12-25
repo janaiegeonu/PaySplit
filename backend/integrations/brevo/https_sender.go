@@ -36,7 +36,11 @@ func (s *HTTPSender) SendVerification(ctx context.Context, recipient, token stri
 		return errors.New("invalid verification recipient or token")
 	}
 	link := s.base + "/verify-email.html?token=" + url.QueryEscape(token)
-	body, e := json.Marshal(map[string]any{"sender": map[string]string{"email": s.from, "name": s.name}, "to": []map[string]string{{"email": a.Address}}, "subject": "Verify your PaySplit email address", "textContent": "Welcome to the PaySplit assessment sandbox. Confirm your email using this single-use link:\n\n" + link + "\n\nIf you did not request this, ignore this email."})
+	return s.sendText(ctx, a.Address, "Verify your PaySplit email address", "Welcome to the PaySplit assessment sandbox. Confirm your email using this single-use link:\n\n"+link+"\n\nIf you did not request this, ignore this email.")
+}
+
+func (s *HTTPSender) sendText(ctx context.Context, recipient, subject, content string) error {
+	body, e := json.Marshal(map[string]any{"sender": map[string]string{"email": s.from, "name": s.name}, "to": []map[string]string{{"email": recipient}}, "subject": subject, "textContent": content})
 	if e != nil {
 		return errors.New("email encoding failed")
 	}
