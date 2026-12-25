@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 )
 
 type postgresStore struct{ pool *pgxpool.Pool }
@@ -106,6 +107,18 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAu
 	if pool == nil || router == nil || requireAuth == nil || (env != "development" && env != "local" && env != "test") {
 		return errors.New("transaction routes require local sandbox configuration")
 	}
+	return registerReadRoutes(router, pool, requireAuth)
+}
+
+// RegisterHostedReadRoutes exposes owner-scoped history only; no execution or pay-in endpoints.
+func RegisterHostedReadRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAuth func(http.Handler) http.Handler) error {
+	if router == nil || requireAuth == nil || !hostedassessment.Allowed(pool, env) {
+		return errors.New("hosted assessment read configuration required")
+	}
+	return registerReadRoutes(router, pool, requireAuth)
+}
+
+func registerReadRoutes(router chi.Router, pool *pgxpool.Pool, requireAuth func(http.Handler) http.Handler) error {
 	h := NewHandler(postgresStore{pool}, func(r *http.Request) (string, bool) {
 		u, ok := auth.UserFromContext(r.Context())
 		if !ok {

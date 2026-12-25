@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 )
 
 // Read confirmed simulator executions through their immutable funding records.
@@ -113,6 +114,18 @@ func RegisterSplitRoutes(router chi.Router, pool *pgxpool.Pool, env string, requ
 	if router == nil || pool == nil || requireAuth == nil || !AllowedEnvironment(env) {
 		return ErrUnsafeEnvironment
 	}
+	return registerSplitReadRoutes(router, pool, requireAuth)
+}
+
+// RegisterHostedSplitReadRoutes exposes owner-scoped history only; no execution or pay-in endpoints.
+func RegisterHostedSplitReadRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAuth func(http.Handler) http.Handler) error {
+	if router == nil || requireAuth == nil || !hostedassessment.Allowed(pool, env) {
+		return errors.New("hosted assessment read configuration required")
+	}
+	return registerSplitReadRoutes(router, pool, requireAuth)
+}
+
+func registerSplitReadRoutes(router chi.Router, pool *pgxpool.Pool, requireAuth func(http.Handler) http.Handler) error {
 	r := router.With(requireAuth)
 	fail := func(w http.ResponseWriter, status int, message string) {
 		w.WriteHeader(status)

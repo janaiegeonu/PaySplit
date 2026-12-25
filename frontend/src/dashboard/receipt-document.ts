@@ -52,10 +52,10 @@ export async function prepareReceipt(id:string,signal:AbortSignal):Promise<Recei
  return {record,csv,postedUTC,checkedAt:new Date().toISOString()}
 }
 const wat=(s:string)=>new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'medium',timeZone:'Africa/Lagos'}).format(new Date(s))+' WAT'
-export const receiptType=(r:TxRecord)=>r.transactionType==='admin_test_payin'?'Synthetic salary received':'Wallet allocation'
+export const receiptType=(r:TxRecord)=>r.transactionType==='admin_test_payin'?'Synthetic salary received':r.transactionType==='salary_credit'?'Salary received':r.transactionType==='beneficiary_transfer'?'Beneficiary transfer':'Wallet allocation'
 export const receiptAmount=(r:TxRecord)=>formatTxAmount(r.amountKobo,r.currency,false)
 export function receiptFields(s:ReceiptSnapshot):[string,string][]{const r=s.record;return [
- ['Transaction reference',r.reference],['Transaction type',receiptType(r)],['Status','Successful / posted'],['Amount',receiptAmount(r)],['Fee',formatTxAmount(r.feeKobo,r.currency,false)],['Source',r.source||'Not recorded'],['Destination',r.destination||'Not recorded'],['Posted (WAT)',wat(s.postedUTC)],['Posted (UTC)',s.postedUTC],['Provider reference',r.providerReference||'Not recorded'],['Environment','Local sandbox / NGN'],['Verified at (WAT)',wat(s.checkedAt)]]}
+ ['Transaction reference',r.reference],['Transaction type',receiptType(r)],['Status','Successful / posted'],['Amount',receiptAmount(r)],['Fee',formatTxAmount(r.feeKobo,r.currency,false)],['Source',r.source||'Not recorded'],['Destination',r.destination||'Not recorded'],['Posted (WAT)',wat(s.postedUTC)],['Posted (UTC)',s.postedUTC],['Provider reference',r.providerReference||'Not recorded'],['Environment','Assessment sandbox / NGN'],['Verified at (WAT)',wat(s.checkedAt)]]}
 
 // Small, dependency-free PDF writer: one JPEG image per page. Canvas renders
 // Unicode names and naira correctly without external fonts or TTS/services.

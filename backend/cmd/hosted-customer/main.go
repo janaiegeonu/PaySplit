@@ -7,11 +7,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/integrations/brevo"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/notifications"
+	"github.com/janaiegeonu/PaySplit/backend/internal/salarypayments"
+	"github.com/janaiegeonu/PaySplit/backend/internal/salaryschedule"
+	"github.com/janaiegeonu/PaySplit/backend/internal/transactions"
 	"github.com/janaiegeonu/PaySplit/backend/internal/users"
 	"github.com/janaiegeonu/PaySplit/backend/internal/wallets"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -67,16 +72,41 @@ func main() {
 	router := chi.NewRouter()
 	h := auth.NewHandler(auth.NewService(pool), mailer, auth.CookieConfig{Name: "__Host-paysplit_session", Secure: true})
 	h.RegisterRoutes(router)
-	users.NewHandler(users.NewService(pool)).RegisterRoutes(router, h.RequireAuth)
-	if e = wallets.RegisterRoutes(router, pool, h.RequireAuth); e != nil {
+	requireApproved := func(next http.Handler) http.Handler {
+		return h.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			u, ok := auth.UserFromContext(r.Context())
+			if !ok || !emails[strings.ToLower(strings.TrimSpace(u.Email))] {
+				http.Error(w, "Assessment access restricted", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		}))
+	}
+	users.NewHandler(users.NewService(pool)).RegisterRoutes(router, requireApproved)
+	if e = wallets.RegisterRoutes(router, pool, requireApproved); e != nil {
 		log.Fatal("Wallet routes unavailable")
+	}
+	if e = transactions.RegisterHostedReadRoutes(router, pool, "hosted_customer", requireApproved); e != nil {
+		log.Fatal("Hosted transaction routes unavailable")
+	}
+	if e = salarypayments.RegisterHostedReadRoutes(router, pool, "hosted_customer", requireApproved); e != nil {
+		log.Fatal("Hosted salary history unavailable")
+	}
+	if e = salarypayments.RegisterHostedSplitReadRoutes(router, pool, "hosted_customer", requireApproved); e != nil {
+		log.Fatal("Hosted split history unavailable")
+	}
+	if e = notifications.RegisterHostedReadRoutes(router, pool, "hosted_customer", requireApproved); e != nil {
+		log.Fatal("Hosted notification history unavailable")
+	}
+	if e = salaryschedule.RegisterRoutes(router, pool, requireApproved); e != nil {
+		log.Fatal("Hosted salary schedule unavailable")
 	}
 	port, e := listenPort(os.Getenv("PORT"))
 	if e != nil {
 		log.Fatal(e)
 	}
 	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
-	log.Print("PaySplit hosted customer API: restricted assessment access; no financial or admin routes")
+	log.Print("PaySplit hosted customer API: restricted assessment access; history and salary schedule enabled; no money movement or admin routes")
 	if e = srv.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		log.Fatal("Server stopped")
 	}

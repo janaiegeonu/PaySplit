@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 )
 
 // RegisterRoutes exposes read-only sandbox receipt history to the owner.
@@ -18,6 +19,18 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAu
 	if router == nil || pool == nil || requireAuth == nil || !AllowedEnvironment(env) {
 		return ErrUnsafeEnvironment
 	}
+	return registerReadRoutes(router, pool, requireAuth)
+}
+
+// RegisterHostedReadRoutes exposes owner-scoped history only; no execution or pay-in endpoints.
+func RegisterHostedReadRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAuth func(http.Handler) http.Handler) error {
+	if router == nil || requireAuth == nil || !hostedassessment.Allowed(pool, env) {
+		return errors.New("hosted assessment read configuration required")
+	}
+	return registerReadRoutes(router, pool, requireAuth)
+}
+
+func registerReadRoutes(router chi.Router, pool *pgxpool.Pool, requireAuth func(http.Handler) http.Handler) error {
 	router.With(requireAuth).Get("/api/salary-payments", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")

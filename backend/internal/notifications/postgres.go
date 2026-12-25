@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 )
 
 type queryer interface {
@@ -111,5 +112,21 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAu
 	router.With(requireAuth).Post("/api/notifications/{notificationID}/read", func(w http.ResponseWriter, r *http.Request) { h.Read(w, r, chi.URLParam(r, "notificationID")) })
 	router.With(requireAuth).Get("/api/notification-preferences", h.GetPreferences)
 	router.With(requireAuth).Put("/api/notification-preferences", h.PutPreferences)
+	return nil
+}
+
+// RegisterHostedReadRoutes exposes notification history only.
+func RegisterHostedReadRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAuth func(http.Handler) http.Handler) error {
+	if router == nil || requireAuth == nil || !hostedassessment.Allowed(pool, env) {
+		return errors.New("hosted assessment read configuration required")
+	}
+	h := NewHandler(postgresStore{pool}, func(r *http.Request) (string, bool) {
+		u, ok := auth.UserFromContext(r.Context())
+		if !ok {
+			return "", false
+		}
+		return u.ID.String(), true
+	})
+	router.With(requireAuth).Get("/api/notifications", h.List)
 	return nil
 }

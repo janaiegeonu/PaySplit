@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +38,34 @@ func allowedEmails(raw string) (map[string]bool, error) {
 	}
 	return m, nil
 }
+
+var recordID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func historyRead(method, path string) bool {
+	if method != http.MethodGet {
+		return false
+	}
+	switch path {
+	case "/api/transactions", "/api/statements", "/api/salary-payments", "/api/split-executions", "/api/notifications":
+		return true
+	}
+	if strings.HasPrefix(path, "/api/transactions/") {
+		p := strings.Split(strings.TrimPrefix(path, "/api/transactions/"), "/")
+		return recordID.MatchString(p[0]) && (len(p) == 1 || (len(p) == 2 && p[1] == "receipt"))
+	}
+	if strings.HasPrefix(path, "/api/split-executions/") {
+		return recordID.MatchString(strings.TrimPrefix(path, "/api/split-executions/"))
+	}
+	return false
+}
 func routeAllowed(method, path string) bool {
+	if historyRead(method, path) {
+		return true
+	}
+	if path == "/api/salary-schedule" {
+		return method == http.MethodGet || method == http.MethodPut
+	}
+
 	switch path {
 	case "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/resend-verification", "/api/auth/verify-email/confirm":
 		return method == "POST"
