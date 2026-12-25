@@ -16,7 +16,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -28,7 +27,7 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	emails, e := allowedEmails(os.Getenv("ASSESSMENT_ALLOWED_EMAILS"))
+	emails, e := registrationEmails(os.Getenv("ASSESSMENT_OPEN_REGISTRATION"), os.Getenv("ASSESSMENT_ALLOWED_EMAILS"))
 	if e != nil {
 		log.Fatal(e)
 	}
@@ -75,7 +74,7 @@ func main() {
 	requireApproved := func(next http.Handler) http.Handler {
 		return h.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			u, ok := auth.UserFromContext(r.Context())
-			if !ok || !emails[strings.ToLower(strings.TrimSpace(u.Email))] {
+			if !ok || !emailPermitted(emails, u.Email) {
 				http.Error(w, "Assessment access restricted", http.StatusForbidden)
 				return
 			}
@@ -106,7 +105,7 @@ func main() {
 		log.Fatal(e)
 	}
 	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
-	log.Print("PaySplit hosted customer API: restricted assessment access; history and salary schedule enabled; no money movement or admin routes")
+	log.Printf("PaySplit hosted customer API: open registration=%t; history and salary schedule enabled; no money movement or admin routes", emails["*"])
 	if e = srv.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		log.Fatal("Server stopped")
 	}

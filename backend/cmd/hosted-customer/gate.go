@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// A bounded assessment-only gate. No public registration, payment or admin routes.
+// Hosted assessment gate. No payment or admin execution routes.
 func httpsOrigin(raw string) (string, error) {
 	u, e := url.Parse(raw)
 	if e != nil || u == nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || u.Port() != "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.Host != strings.ToLower(u.Host) || !strings.Contains(u.Hostname(), ".") {
@@ -37,6 +37,49 @@ func allowedEmails(raw string) (map[string]bool, error) {
 		return nil, errors.New("one to ten assessment emails required")
 	}
 	return m, nil
+}
+
+// Open registration is explicit; an empty or invalid allowlist never opens access.
+func registrationEmails(mode, raw string) (map[string]bool, error) {
+	switch mode {
+	case "", "0":
+		return allowedEmails(raw)
+	case "1":
+		return map[string]bool{"*": true}, nil
+	default:
+		return nil, errors.New("ASSESSMENT_OPEN_REGISTRATION must be 0 or 1")
+	}
+}
+
+func emailPermitted(emails map[string]bool, raw string) bool {
+	email := strings.ToLower(strings.TrimSpace(raw))
+	if !emails["*"] {
+		return emails[email]
+	}
+	a, err := mail.ParseAddress(email)
+	return err == nil && a.Address == email && len(email) <= 254
+}
+
+// Bounded per-process daily budget for public signup and resend attempts.
+// This limits abuse but is not a persistent or distributed quota.
+type mailBudget struct {
+	mu    sync.Mutex
+	day   time.Time
+	count int
+}
+
+func (b *mailBudget) allow(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.day.IsZero() || now.Sub(b.day) >= 24*time.Hour {
+		b.day = now
+		b.count = 0
+	}
+	if b.count >= 50 {
+		return false
+	}
+	b.count++
+	return true
 }
 
 var recordID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -111,6 +154,7 @@ func (l *limiter) allow(now time.Time) bool {
 }
 func gate(next http.Handler, health http.Handler, origins map[string]bool, emails map[string]bool) http.Handler {
 	lim := &limiter{}
+	budget := &mailBudget{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, private")
 		w.Header().Set("CDN-Cache-Control", "no-store")
@@ -183,8 +227,12 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 				return
 			}
 			var extra any
-			if d.Decode(&extra) != io.EOF || !emails[strings.ToLower(strings.TrimSpace(email))] {
+			if d.Decode(&extra) != io.EOF || !emailPermitted(emails, email) {
 				http.Error(w, "Assessment access restricted", 403)
+				return
+			}
+			if emails["*"] && p != "/api/auth/login" && !budget.allow(time.Now()) {
+				http.Error(w, "Registration or verification request limit reached; try again later", 429)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(raw))
