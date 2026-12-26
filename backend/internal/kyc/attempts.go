@@ -47,6 +47,7 @@ type SessionService struct {
 	provider         HostedProvider
 	encryptor        *security.Encryptor
 	hostedAssessment bool
+	redirectURL      string
 }
 
 // HostedSession contains the information required
@@ -211,8 +212,9 @@ func (s *SessionService) Start(ctx context.Context, userID uuid.UUID, identityTy
 
 	// The reservation has already committed. Never retry a POST automatically.
 	result, err := s.provider.CreateVerification(ctx, bytid.CreateVerificationInput{
-		Reference: attempt.Reference,
-		IDTypes:   []string{string(attempt.Type)},
+		Reference:   attempt.Reference,
+		IDTypes:     []string{string(attempt.Type)},
+		RedirectURL: s.redirectURL,
 	})
 	if err != nil {
 		logCreationError(attempt.ID, "Provider creation failed", err)

@@ -137,7 +137,7 @@ func main() {
 		if err != nil {
 			log.Fatal("Hosted KYC encryption configuration invalid")
 		}
-		svc, err := kyc.NewHostedAssessmentSessionService(pool, client, enc)
+		svc, err := kyc.NewHostedAssessmentSessionService(pool, client, enc, origin)
 		if err != nil {
 			log.Fatal("Hosted KYC database configuration invalid")
 		}

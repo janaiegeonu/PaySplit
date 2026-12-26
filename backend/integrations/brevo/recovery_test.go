@@ -17,20 +17,24 @@ func TestHostedRecoveryMail(t *testing.T) {
 	}
 	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
 	calls := 0
-	s.client.Transport = testTransport(func(r *http.Request) (*http.Response, error) {
+	s.client.Transport = txTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		var b struct {
 			Subject string              `json:"subject"`
+			HTML    string              `json:"htmlContent"`
 			Text    string              `json:"textContent"`
 			To      []map[string]string `json:"to"`
 		}
 		if json.NewDecoder(r.Body).Decode(&b) != nil || len(b.To) != 1 || b.To[0]["email"] != "user@example.com" || r.Header.Get("api-key") != "fake-key" {
 			t.Fatal("invalid mail")
 		}
-		if calls == 1 && !strings.Contains(b.Text, "https://paysplit.example.com/recover.html#token="+token) {
+		if b.Text != "" || !strings.Contains(b.HTML, "ACCOUNT SECURITY") || !strings.Contains(b.HTML, "#087c78") {
+			t.Fatal("expected branded HTML body only")
+		}
+		if calls == 1 && (!strings.Contains(b.HTML, `href="https://paysplit.example.com/recover.html#token=`+token+`"`) || !strings.Contains(b.HTML, "15 minutes") || !strings.Contains(b.HTML, "once")) {
 			t.Fatal("invalid link")
 		}
-		if calls == 2 && strings.Contains(b.Text, token) {
+		if calls == 2 && (strings.Contains(b.HTML, token) || strings.Contains(b.HTML, "#token=") || !strings.Contains(b.HTML, "Previous sessions have been signed out")) {
 			t.Fatal("unexpected token")
 		}
 		return &http.Response{StatusCode: 201, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil

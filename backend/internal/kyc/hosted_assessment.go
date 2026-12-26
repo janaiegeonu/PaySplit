@@ -14,12 +14,17 @@ import (
 var ErrHostedAttemptLimit = errors.New("Sandbox verification attempt limit reached; try again later")
 
 // Explicit hosted constructor; the original local constructor and behavior remain unchanged.
-func NewHostedAssessmentSessionService(pool *pgxpool.Pool, provider *bytid.Client, enc *security.Encryptor) (*SessionService, error) {
+func NewHostedAssessmentSessionService(pool *pgxpool.Pool, provider *bytid.Client, enc *security.Encryptor, origin string) (*SessionService, error) {
 	if !hostedassessment.Allowed(pool, "hosted_customer") || provider == nil || enc == nil {
 		return nil, ErrVerificationUnavailable
 	}
+	returnURL, err := hostedReturnURL(origin)
+	if err != nil {
+		return nil, err
+	}
 	s := NewSessionService(pool, provider, enc)
 	s.hostedAssessment = true
+	s.redirectURL = returnURL
 	return s, nil
 }
 func reserveHostedAttemptBudget(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {

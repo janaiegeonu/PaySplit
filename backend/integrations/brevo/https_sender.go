@@ -40,7 +40,14 @@ func (s *HTTPSender) SendVerification(ctx context.Context, recipient, token stri
 }
 
 func (s *HTTPSender) sendText(ctx context.Context, recipient, subject, content string) error {
-	body, e := json.Marshal(map[string]any{"sender": map[string]string{"email": s.from, "name": s.name}, "to": []map[string]string{{"email": recipient}}, "subject": subject, "textContent": content})
+	return s.sendBody(ctx, recipient, subject, "textContent", content)
+}
+
+func (s *HTTPSender) sendBody(ctx context.Context, recipient, subject, bodyField, content string) error {
+	if bodyField != "textContent" && bodyField != "htmlContent" {
+		return errors.New("invalid email body type")
+	}
+	body, e := json.Marshal(map[string]any{"sender": map[string]string{"email": s.from, "name": s.name}, "to": []map[string]string{{"email": recipient}}, "subject": subject, bodyField: content})
 	if e != nil {
 		return errors.New("email encoding failed")
 	}
