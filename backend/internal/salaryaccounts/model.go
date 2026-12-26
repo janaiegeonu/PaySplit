@@ -14,9 +14,10 @@ const (
 )
 
 var (
-	ErrUnavailable     = errors.New("Salary account service is unavailable")
-	ErrAccountConflict = errors.New("Existing salary account requires review")
-	ErrConsentRequired = errors.New("Explicit sandbox account consent is required")
+	ErrHostedProvisionLimit = errors.New("Hosted sandbox salary account limit reached; contact the assessment operator")
+	ErrUnavailable          = errors.New("Salary account service is unavailable")
+	ErrAccountConflict      = errors.New("Existing salary account requires review")
+	ErrConsentRequired      = errors.New("Explicit sandbox account consent is required")
 )
 
 // syntheticAccountNumber is a local reference, never a bank-issued NUBAN.

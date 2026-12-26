@@ -37,6 +37,8 @@ func fail(w http.ResponseWriter, err error) {
 		status, message = http.StatusForbidden, "Sandbox financial eligibility is required"
 	case errors.Is(err, kyc.ErrReconciliationRequired), errors.Is(err, ErrAccountConflict):
 		status, message = http.StatusConflict, "Salary account or KYC requires review"
+	case errors.Is(err, ErrHostedProvisionLimit):
+		status, message = http.StatusTooManyRequests, err.Error()
 	case errors.Is(err, ErrConsentRequired):
 		status, message = http.StatusBadRequest, err.Error()
 	case errors.Is(err, ErrUnavailable):

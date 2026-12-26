@@ -16,10 +16,11 @@ import (
 
 // Service is sandbox-only; provider mode is explicitly configured.
 type Service struct {
-	pool           *pgxpool.Pool
-	encryptor      *security.Encryptor
-	provider       *flutterwavesandbox.Client
-	fingerprintKey []byte
+	pool             *pgxpool.Pool
+	encryptor        *security.Encryptor
+	provider         *flutterwavesandbox.Client
+	fingerprintKey   []byte
+	hostedAssessment bool
 }
 
 func NewService(pool *pgxpool.Pool, encryptor *security.Encryptor, appEnv string) (*Service, error) {

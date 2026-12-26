@@ -14,6 +14,7 @@ import (
 	"github.com/janaiegeonu/PaySplit/backend/integrations/paystack"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
 	"github.com/janaiegeonu/PaySplit/backend/internal/flutterwavesandbox"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 	"github.com/janaiegeonu/PaySplit/backend/internal/platform/security"
 )
 
@@ -74,6 +75,10 @@ func (s postgresStore) List(ctx context.Context, owner string, limit, offset int
 func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, enc *security.Encryptor, client *paystack.Client, appEnv string, requireAuth func(http.Handler) http.Handler, flw ...*flutterwavesandbox.Client) error {
 	switch strings.ToLower(strings.TrimSpace(appEnv)) {
 	case "dev", "development", "local", "test":
+	case "hosted_customer":
+		if !hostedassessment.Allowed(pool, appEnv) || os.Getenv("ENABLE_HOSTED_FINANCIAL_CONFIG") != "1" || len(flw) != 1 || flw[0] == nil {
+			return errors.New("hosted beneficiary configuration refused")
+		}
 	default:
 		return errors.New("sandbox beneficiary routes disabled outside development/test")
 	}
@@ -89,7 +94,7 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, enc *security.Encrypt
 	default:
 		return errors.New("invalid PAYSTACK_BENEFICIARY_FIXTURE_ONLY setting")
 	}
-	if len(flw) > 0 && flw[0] != nil && os.Getenv("ENABLE_LOCAL_FLUTTERWAVE_PAYOUTS") == "1" {
+	if len(flw) > 0 && flw[0] != nil && (appEnv == "hosted_customer" || os.Getenv("ENABLE_LOCAL_FLUTTERWAVE_PAYOUTS") == "1") {
 		provider = flutterwaveLookup{provider, flw[0]}
 	}
 	h, e := NewHandler(postgresStore{pool, enc}, provider, func(r *http.Request) (string, bool) {
@@ -102,9 +107,13 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, enc *security.Encrypt
 	if e != nil {
 		return e
 	}
-	router.With(requireAuth).Get("/api/beneficiaries/banks", h.Banks)
-	router.With(requireAuth).Post("/api/beneficiaries/resolve", h.Resolve)
-	router.With(requireAuth).Post("/api/beneficiaries", h.Create)
+	lookupAuth := requireAuth
+	if appEnv == "hosted_customer" {
+		lookupAuth = func(next http.Handler) http.Handler { return requireAuth(hostedLookupBudget(pool, next)) }
+	}
+	router.With(lookupAuth).Get("/api/beneficiaries/banks", h.Banks)
+	router.With(lookupAuth).Post("/api/beneficiaries/resolve", h.Resolve)
+	router.With(lookupAuth).Post("/api/beneficiaries", h.Create)
 	router.With(requireAuth).Get("/api/beneficiaries", h.List)
 	router.With(requireAuth).Get("/api/beneficiaries/{beneficiaryID}", func(w http.ResponseWriter, r *http.Request) { h.Get(w, r, chi.URLParam(r, "beneficiaryID")) })
 	router.With(requireAuth).Put("/api/beneficiaries/{beneficiaryID}", func(w http.ResponseWriter, r *http.Request) { h.Update(w, r, chi.URLParam(r, "beneficiaryID")) })

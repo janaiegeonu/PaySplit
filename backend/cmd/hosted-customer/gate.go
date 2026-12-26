@@ -187,7 +187,8 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 	lim := &limiter{}
 	budget := &mailBudget{}
 	kycLim := &limiter{}
-	allowKYC := len(kycEnabled) == 1 && kycEnabled[0]
+	allowKYC := len(kycEnabled) >= 1 && kycEnabled[0]
+	allowConfig := len(kycEnabled) == 2 && allowKYC && kycEnabled[1]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, private")
 		w.Header().Set("CDN-Cache-Control", "no-store")
@@ -201,7 +202,7 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 			health.ServeHTTP(w, r)
 			return
 		}
-		if (!routeAllowed(r.Method, r.URL.Path) && !(allowKYC && kycRoute(r.Method, r.URL.Path))) || r.URL.RawPath != "" {
+		if (!routeAllowed(r.Method, r.URL.Path) && !(allowKYC && kycRoute(r.Method, r.URL.Path)) && !(allowConfig && financialConfigRoute(r.Method, r.URL.Path))) || r.URL.RawPath != "" {
 			http.NotFound(w, r)
 			return
 		}
@@ -213,6 +214,17 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 		if allowKYC && kycRoute(r.Method, r.URL.Path) && r.Method == http.MethodPost && !kycLim.allow(time.Now()) {
 			http.Error(w, "Verification request limit reached; try again later", 429)
 			return
+		}
+		if allowConfig && financialConfigRoute(r.Method, r.URL.Path) && r.Method != "GET" {
+			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				http.Error(w, "Origin not allowed", 403)
+				return
+			}
+			mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mt != "application/json" {
+				http.Error(w, "JSON required", 415)
+				return
+			}
 		}
 		p := r.URL.Path
 		if p == "/api/auth/recovery/reset" && !lim.allow(time.Now()) {

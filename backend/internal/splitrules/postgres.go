@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
 	"github.com/janaiegeonu/PaySplit/backend/internal/kyc"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
+	"os"
 )
 
 // pgxpool.Pool and pgx.Tx both implement this interface. Tests use an
@@ -230,7 +232,7 @@ func (s postgresStore) Change(ctx context.Context, u, id string, ch Change) (Rul
 
 // Sandbox configuration only. No routes in live mode.
 func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, appEnv string, requireAuth func(http.Handler) http.Handler) error {
-	if router == nil || pool == nil || requireAuth == nil || (appEnv != "development" && appEnv != "local" && appEnv != "test") {
+	if router == nil || pool == nil || requireAuth == nil || (appEnv != "development" && appEnv != "local" && appEnv != "test" && !(os.Getenv("ENABLE_HOSTED_FINANCIAL_CONFIG") == "1" && hostedassessment.Allowed(pool, appEnv))) {
 		return errors.New("sandbox split rule configuration required")
 	}
 	h, e := NewHandler(postgresStore{pool}, func(r *http.Request) (string, bool) {

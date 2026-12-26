@@ -7,13 +7,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/integrations/brevo"
 	"github.com/janaiegeonu/PaySplit/backend/integrations/bytid"
+	"github.com/janaiegeonu/PaySplit/backend/integrations/paystack"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/beneficiaries"
 	"github.com/janaiegeonu/PaySplit/backend/internal/emailprefs"
+	"github.com/janaiegeonu/PaySplit/backend/internal/flutterwavesandbox"
 	"github.com/janaiegeonu/PaySplit/backend/internal/kyc"
 	"github.com/janaiegeonu/PaySplit/backend/internal/notifications"
 	"github.com/janaiegeonu/PaySplit/backend/internal/platform/security"
+	"github.com/janaiegeonu/PaySplit/backend/internal/salaryaccounts"
 	"github.com/janaiegeonu/PaySplit/backend/internal/salarypayments"
 	"github.com/janaiegeonu/PaySplit/backend/internal/salaryschedule"
+	"github.com/janaiegeonu/PaySplit/backend/internal/splitrules"
 	"github.com/janaiegeonu/PaySplit/backend/internal/transactions"
 	"github.com/janaiegeonu/PaySplit/backend/internal/users"
 	"github.com/janaiegeonu/PaySplit/backend/internal/wallets"
@@ -136,11 +141,46 @@ func main() {
 		kyc.NewHandler(kyc.NewService(pool)).RegisterRoutes(router, requireApproved)
 		kyc.NewSessionHandler(svc).RegisterRoutes(router, requireApproved)
 	}
+	configEnabled, e := financialConfigEnabled(os.Getenv("ENABLE_HOSTED_FINANCIAL_CONFIG"), kycEnabled)
+	if e != nil {
+		log.Fatal(e)
+	}
+	if configEnabled {
+		flw, err := flutterwavesandbox.New(os.Getenv("FLUTTERWAVE_SECRET_KEY"))
+		if err != nil {
+			log.Fatal("Hosted Flutterwave test key required")
+		}
+		ps, err := paystack.NewClient(paystack.Config{SecretKey: os.Getenv("PAYSTACK_SECRET_KEY")})
+		if err != nil {
+			log.Fatal("Hosted Paystack test key required")
+		}
+		salaryKey := os.Getenv("SALARY_ACCOUNT_ENCRYPTION_KEY")
+		enc, err := security.NewEncryptor(salaryKey)
+		if err != nil {
+			log.Fatal("Hosted salary encryption key invalid")
+		}
+		benEnc, err := security.NewEncryptor(os.Getenv("BENEFICIARY_ENCRYPTION_KEY"))
+		if err != nil {
+			log.Fatal("Hosted beneficiary encryption key invalid")
+		}
+		svc, err := salaryaccounts.NewHostedFlutterwaveService(pool, enc, "hosted_customer", salaryKey, flw)
+		if err != nil {
+			log.Fatal("Hosted salary account configuration refused")
+		}
+		salaryaccounts.NewHandler(svc).RegisterRoutes(router, requireApproved)
+		if err = beneficiaries.RegisterRoutes(router, pool, benEnc, ps, "hosted_customer", requireApproved, flw); err != nil {
+			log.Fatal("Hosted beneficiary configuration refused")
+		}
+		if err = splitrules.RegisterRoutes(router, pool, "hosted_customer", requireApproved); err != nil {
+			log.Fatal("Hosted split rule configuration refused")
+		}
+	}
+	log.Printf("Hosted financial configuration enabled=%t; execution remains disabled", configEnabled)
 	port, e := listenPort(os.Getenv("PORT"))
 	if e != nil {
 		log.Fatal(e)
 	}
-	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails, kycEnabled), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 75 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
+	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails, kycEnabled, configEnabled), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 75 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
 	log.Printf("PaySplit hosted customer API: open registration=%t; history and salary schedule enabled; sandbox KYC=%t; no money movement or admin routes", emails["*"], kycEnabled)
 	if e = srv.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		log.Fatal("Server stopped")

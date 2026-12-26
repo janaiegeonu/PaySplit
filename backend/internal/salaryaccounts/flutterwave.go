@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/flutterwavesandbox"
 	"github.com/janaiegeonu/PaySplit/backend/internal/kyc"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 	"github.com/janaiegeonu/PaySplit/backend/internal/platform/security"
 )
 
@@ -54,6 +55,19 @@ func (s *Service) presentFlutterwave(user uuid.UUID, a *storedAccount, eligible 
 	return r, nil
 }
 func (s *Service) provisionFlutterwave(ctx context.Context, tx pgx.Tx, user uuid.UUID) (*Account, bool, error) {
+	if s.hostedAssessment {
+		// Count all durable intents, including uncertain requests. Never reuse a failed intent.
+		if _, e := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(427531601433)`); e != nil {
+			return nil, false, e
+		}
+		var total int64
+		if e := tx.QueryRow(ctx, `SELECT COUNT(*) FROM salary_accounts WHERE provider='flutterwave' AND environment='test'`).Scan(&total); e != nil {
+			return nil, false, e
+		}
+		if total >= 20 {
+			return nil, false, ErrHostedProvisionLimit
+		}
+	}
 	id := uuid.New()
 	ref := "ps-flw-" + id.String()
 	// Durable intent before provider mutation; uncertain requests cannot be repeated.
@@ -122,4 +136,12 @@ func (s *Service) provisionFlutterwave(ctx context.Context, tx pgx.Tx, user uuid
 		return nil, false, fmt.Errorf("account outcome requires reconciliation")
 	}
 	return r, true, nil
+}
+
+// NewHostedFlutterwaveService does not relax the local simulator constructor.
+func NewHostedFlutterwaveService(pool *pgxpool.Pool, enc *security.Encryptor, env, key string, c *flutterwavesandbox.Client) (*Service, error) {
+	if !hostedassessment.Allowed(pool, env) || enc == nil || c == nil || len(key) < 32 {
+		return nil, ErrUnavailable
+	}
+	return &Service{pool: pool, encryptor: enc, provider: c, fingerprintKey: []byte(key), hostedAssessment: true}, nil
 }
