@@ -1,0 +1,13 @@
+/* Scoped to the restored hosted dashboard; the local theme remains untouched. */
+.db-hosted-restored .db-hosted-status,.db-hosted-restored .db-hosted-lock{display:flex;align-items:center;gap:16px;padding:20px;border:1px solid var(--db-border);border-radius:20px;background:linear-gradient(120deg,var(--db-surface),var(--db-teal-bg));box-shadow:0 10px 26px #102c2010;margin:0 0 20px;min-width:0}
+.db-hosted-restored .db-hosted-status>div,.db-hosted-restored .db-hosted-lock>div{flex:1;min-width:0}
+.db-hosted-restored .db-hosted-status h2,.db-hosted-restored .db-hosted-lock h2{margin:5px 0;font-size:clamp(17px,2vw,22px);color:var(--db-ink);letter-spacing:-.4px}
+.db-hosted-restored .db-hosted-status p,.db-hosted-restored .db-hosted-lock p{margin:0;color:var(--db-muted);font-size:13px;line-height:1.6}
+.db-hosted-restored .db-hosted-lock small{display:block;margin-top:8px;color:var(--db-muted)}
+.db-hosted-restored .db-hosted-status-icon{display:grid;place-items:center;width:46px;height:46px;flex:0 0 46px;border-radius:14px;background:var(--db-teal-bg);border:1px solid var(--db-border);color:var(--db-accent)}
+.db-hosted-restored .db-hosted-status-icon svg{width:23px;height:23px}
+.db-hosted-restored .db-hosted-status[data-approved=true] .db-hosted-status-icon{background:#08766e;color:#fff}
+.db-hosted-restored .db-hosted-nav-lock{margin-left:auto;opacity:.65;display:flex}.db-hosted-restored .db-hosted-nav-lock svg{width:14px!important;height:14px!important;flex:none!important}
+.db-hosted-restored .db-hosted-linkrow{display:flex;justify-content:flex-end;margin-bottom:12px}.db-hosted-restored .db-hosted-disabled{opacity:.7;cursor:default;pointer-events:none}
+.db-hosted-restored .db-setup-grid .db-hosted-lock{box-shadow:none;margin:0;flex-wrap:wrap;align-items:flex-start}.db-hosted-restored .db-hosted-lock .db-secondary,.db-hosted-restored .db-hosted-status .db-secondary{flex-shrink:0}
+@media(max-width:650px){.db-hosted-restored .db-hosted-status,.db-hosted-restored .db-hosted-lock{flex-wrap:wrap;align-items:flex-start;padding:15px;gap:12px}.db-hosted-restored .db-hosted-status .db-secondary,.db-hosted-restored .db-hosted-lock .db-secondary{width:100%;justify-content:center}.db-hosted-restored .db-hosted-status>div,.db-hosted-restored .db-hosted-lock>div{flex:1 1 180px}}
