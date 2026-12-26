@@ -20,6 +20,7 @@ import (
 	"github.com/janaiegeonu/PaySplit/backend/internal/salaryschedule"
 	"github.com/janaiegeonu/PaySplit/backend/internal/splitrules"
 	"github.com/janaiegeonu/PaySplit/backend/internal/transactions"
+	"github.com/janaiegeonu/PaySplit/backend/internal/txmail"
 	"github.com/janaiegeonu/PaySplit/backend/internal/users"
 	"github.com/janaiegeonu/PaySplit/backend/internal/wallets"
 	"log"
@@ -153,6 +154,23 @@ func main() {
 	}
 	workerCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	recipients, since, err := txmail.HostedDeliveryConfig(os.Getenv("ENABLE_HOSTED_TRANSACTIONAL_EMAIL"), os.Getenv("HOSTED_TRANSACTIONAL_EMAIL_RECIPIENTS"), os.Getenv("HOSTED_TRANSACTIONAL_EMAIL_SINCE"), time.Now())
+	if err != nil {
+		log.Fatal("Hosted transactional email configuration invalid")
+	}
+	for _, recipient := range recipients {
+		if !emailPermitted(emails, recipient) {
+			log.Fatal("Hosted transactional recipient is not permitted")
+		}
+	}
+	var hostedMail *txmail.HostedWorker
+	if len(recipients) > 0 {
+		mailWorker, err := txmail.NewHostedWorker(pool, "hosted_customer", mailer, recipients, since)
+		if err != nil {
+			log.Fatal("Hosted transactional email worker refused")
+		}
+		hostedMail = mailWorker
+	}
 	if configEnabled {
 		flw, err := flutterwavesandbox.New(os.Getenv("FLUTTERWAVE_SECRET_KEY"))
 		if err != nil {
@@ -204,6 +222,10 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	}()
+	if hostedMail != nil {
+		go hostedMail.Run(workerCtx)
+		log.Print("Hosted transactional email worker enabled for configured verified testers")
+	}
 	if e = srv.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		log.Fatal("Server stopped")
 	}
