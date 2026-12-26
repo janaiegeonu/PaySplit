@@ -7,7 +7,9 @@ self.onmessage = async ({data}) => {
     self.postMessage({type:'error'}); return;
   }
   try {
+    self.postMessage({type:'progress',stage:'model'});
     const model = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {dtype:'q8',device:'wasm'});
+    self.postMessage({type:'progress',stage:'synthesis'});
     const audio = await model.generate(`Hello, ${name}!`, {voice:'af_heart',speed:1});
     const bytes = await audio.toBlob().arrayBuffer();
     if (bytes.byteLength <= 44 || bytes.byteLength > 256000) throw new Error('Invalid greeting length');

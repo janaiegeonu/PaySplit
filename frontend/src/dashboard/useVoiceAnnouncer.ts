@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {normalizeVoice,readVoice,writeVoice,voiceKey,parseVoicePage,parseVoiceEvent,localEnglishVoices,inQuietHours} from './voice'
 import type {VoicePreferences,VoicePage,SpeechLine,VoiceEvent,VoiceMode} from './voice'
-import {personalize,shouldPersonalize,greetingText} from './personal-voice'
+import {personalize,shouldPersonalize,greetingText,nameAudio} from './personal-voice'
 import {completed,remember,pending,noticeLine,checkPreparedClips} from './notification-voice'
 import {usePersonalGreeting} from './usePersonalGreeting'
 import {clipLine} from './natural-clips'
@@ -39,6 +39,14 @@ export function useVoiceAnnouncer(owner:string,firstName:string,hidden:boolean,o
    catch{if(valid())setPlayback({phase:'error',text:'',error:'Unable to verify the session. Try again.'});return false}
   }
   if(!valid())return false
+  // Personalization is opt-in, account-scoped, and never enabled in privacy/brief mode.
+  // If a natural greeting is not ready, use only an installed local voice, or
+  // keep the event pending instead of silently speaking without the name.
+  if(s.prefs.engine==='natural'&&shouldPersonalize(s.prefs,s.hidden,s.owner,s.firstName)&&!nameAudio(s.owner,s.firstName)){
+   const text=`${greetingText(s.firstName)} ${line.text}`
+   if(localEnglishVoices(window.speechSynthesis?.getVoices()??[]).length>0)return p.playInstantNotice({...line,text},s.prefs,automatic)
+   setPlayback({phase:'error',text:line.text,error:'Your personal greeting is not ready. Open Settings to finish preparing it, then retry.'});return false
+  }
   if(line.dynamic){
    if(!line.text||line.text.length>1800){setPlayback({phase:'error',text:'',error:'Notification text is unavailable or too long for voice playback.'});return false}
    if(s.prefs.volume===0){setPlayback({phase:'error',text:line.text,error:'Turn up the voice volume and retry.'});return false}
@@ -62,7 +70,7 @@ export function useVoiceAnnouncer(owner:string,firstName:string,hidden:boolean,o
  function manual(line:SpeechLine,id?:string):Promise<boolean>{clear();blocked.current=false;const p=player.current;if(!p)return Promise.resolve(false);p.unlock();const v=runVersion.current,owner=live.current.owner;playing.current=true;return speak(line,false,v).catch(()=>{if(v===runVersion.current)setPlayback({phase:'error',text:line.text,error:'Notification audio could not start. Retry the announcement.'});return false}).then(ok=>{if(ok&&id&&v===runVersion.current&&owner===live.current.owner)record(id,owner);else if(!ok&&v===runVersion.current){blocked.current=true;manualRetry.current={line,id}}return ok&&v===runVersion.current}).finally(()=>{if(v===runVersion.current){playing.current=false;pollNow.current()}})}
  function arm(){if(!owner)return;change({enabled:true});player.current?.unlock();pollNow.current()}
  function retryAnnouncement(){const retry=manualRetry.current;if(retry){void manual(retry.line,retry.id);return}blocked.current=false;player.current?.unlock();void drain();pollNow.current()}
- function preview(){manual(PREVIEW)}
+ function preview(){void manual(PREVIEW)}
  function previewNotification(){void manual({...clipLine('notice_test'),dynamic:true})}
  function readNotice(raw:unknown){const e=parseVoiceEvent(raw);if(e)return manual(noticeLine(e,live.current.prefs,live.current.hidden,true),e.id);clear();blocked.current=true;setPlayback({phase:'error',text:'',error:'This notification cannot be verified for voice playback.'});return Promise.resolve(false)}
  function previewChime(){clear();player.current?.previewChime(live.current.prefs)}
@@ -75,6 +83,7 @@ export function useVoiceAnnouncer(owner:string,firstName:string,hidden:boolean,o
   }
   pollNow.current=()=>{if(inFlight.current?.signal.aborted)inFlight.current=null;void poll()};const focus=()=>{if(focused()){blocked.current=false;pollNow.current()}else{clear();inFlight.current?.abort()}};const gesture=()=>{if(!focused()||!live.current.prefs.enabled)return;player.current?.unlock();if(blocked.current&&!playing.current){blocked.current=false;void poll()}};document.addEventListener('pointerdown',gesture,true);document.addEventListener('keydown',gesture,true);document.addEventListener('visibilitychange',focus);window.addEventListener('focus',focus);window.addEventListener('blur',focus);window.addEventListener('pagehide',clear);timer=setInterval(()=>void poll(),POLL_MS);void poll();return()=>{alive=false;inFlight.current?.abort();inFlight.current=null;clearInterval(timer);pollNow.current=()=>{};document.removeEventListener('pointerdown',gesture,true);document.removeEventListener('keydown',gesture,true);document.removeEventListener('visibilitychange',focus);window.removeEventListener('focus',focus);window.removeEventListener('blur',focus);window.removeEventListener('pagehide',clear)}
  },[owner])
+ useEffect(()=>{if(greeting.status==='ready'&&owner&&live.current.prefs.enabled){blocked.current=false;pollNow.current()}},[greeting.status,owner])
  return {owner,firstName,prefs,armed,voices,naturalStatus,playback,pollStatus,storageWarning,greeting,change,arm,disarm,stop,preview,previewNotification,previewChime,readNotice,retryAnnouncement}
 }
 export type VoiceController=ReturnType<typeof useVoiceAnnouncer>
