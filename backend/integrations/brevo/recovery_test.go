@@ -31,6 +31,9 @@ func TestHostedRecoveryMail(t *testing.T) {
 		if b.Text != "" || !strings.Contains(b.HTML, "ACCOUNT SECURITY") || !strings.Contains(b.HTML, "#087c78") {
 			t.Fatal("expected branded HTML body only")
 		}
+		if strings.Contains(b.HTML, "display:none") || strings.Contains(b.HTML, "A confident payday") || strings.Count(b.HTML, "href=") != 1 || strings.Contains(b.HTML, "<img") {
+			t.Fatal("unexpected promotional markup or extra links")
+		}
 		if calls == 1 && (!strings.Contains(b.HTML, `href="https://paysplit.example.com/recover.html#token=`+token+`"`) || !strings.Contains(b.HTML, "15 minutes") || !strings.Contains(b.HTML, "once")) {
 			t.Fatal("invalid link")
 		}
