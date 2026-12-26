@@ -36,3 +36,10 @@ export function canProvision(e:Eligibility|undefined,a:Account|undefined){return
 export function simulatorAccount(e:Eligibility|undefined,a:Account|undefined){return e?.sandboxEligible===true&&e.realMoneyEligible===false&&e.status==='approved'&&e.environment==='test'&&a?.status==='provisioned'&&['local_sandbox','flutterwave'].includes(a.provider)&&a.environment==='test'&&a.simulated===true&&a.sandboxEligible===true&&a.canReceiveRealFunds===false&&typeof a.accountNumber==='string'&&(a.provider==='flutterwave'?/^\d{10}$/.test(a.accountNumber):/^000\d{7}$/.test(a.accountNumber))&&a.accountNumber!=='0000000000'}
 export const label=(v?:string|null)=>v?v.replaceAll('_',' ').replace(/^./,x=>x.toUpperCase()):'Unavailable'
 export function dateText(v?:string|null){if(!v)return 'Not set';const d=new Date(/^\d{4}-\d{2}-\d{2}$/.test(v)?v+'T12:00:00+01:00':v);return Number.isFinite(d.getTime())?d.toLocaleDateString('en-NG',{timeZone:'Africa/Lagos',day:'numeric',month:'short',year:'numeric'}):'Unavailable'}
+
+// An empty, complete history is a known zero, not a missing API response.
+export function latestAllocated(v:Executions|undefined):number|null {
+ if(!v||!Array.isArray(v.executions))return null
+ if(v.executions.length===0)return v.hasMore===false?0:null
+ const parts=splitValues(v.executions[0]);return parts?sum(parts.slice(0,2)):null
+}

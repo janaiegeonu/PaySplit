@@ -1,12 +1,14 @@
 package salarypayments
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
@@ -95,10 +97,8 @@ func registerReadRoutes(router chi.Router, pool *pgxpool.Pool, requireAuth func(
 			fail(500, "Unable to retrieve salary receipts")
 			return
 		}
-		// A missing balance account is unknown, not an invented zero available balance.
-		var posted *int64
-		e = tx.QueryRow(r.Context(), `SELECT (SELECT COALESCE(SUM(CASE WHEN e.entry_side='credit' THEN e.amount_kobo ELSE -e.amount_kobo END),0)::bigint FROM ledger_entries e JOIN ledger_journals j ON j.id=e.journal_id AND j.status='posted' AND j.user_id=a.user_id WHERE e.ledger_account_id=a.id) FROM ledger_accounts a JOIN salary_accounts s ON s.id=a.salary_account_id AND s.user_id=a.user_id WHERE a.user_id=$1 AND a.account_role='salary_balance' AND a.account_type='liability' AND a.normal_side='credit' AND a.currency_code='NGN' AND s.provider IN ('local_sandbox','flutterwave') AND s.environment='test'`, user.ID).Scan(&posted)
-		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		posted, status, e := readPostedSalaryBalance(r.Context(), tx, user.ID)
+		if e != nil {
 			fail(500, "Unable to retrieve salary balance")
 			return
 		}
@@ -110,11 +110,37 @@ func registerReadRoutes(router chi.Router, pool *pgxpool.Pool, requireAuth func(
 		if more {
 			receipts = receipts[:limit]
 		}
-		status := "not_integrated"
-		if posted != nil {
-			status = "posted_only"
-		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"receipts": receipts, "limit": limit, "offset": offset, "hasMore": more, "currency": "NGN", "environment": "sandbox", "simulated": true, "postedBalanceKobo": posted, "balanceStatus": status, "availableBalanceKobo": nil, "executionEnabled": false, "scope": "confirmed_sandbox_receipts_only"})
 	})
 	return nil
+}
+
+// readPostedSalaryBalance is read-only and uses the receipt snapshot. A fresh
+// provisioned account has no ledger row until its first confirmed receipt.
+// Never infer zero for an account with financial history or a failed query.
+func readPostedSalaryBalance(ctx context.Context, tx pgx.Tx, user uuid.UUID) (*int64, string, error) {
+	var posted int64
+	err := tx.QueryRow(ctx, `SELECT (SELECT COALESCE(SUM(CASE WHEN e.entry_side='credit' THEN e.amount_kobo ELSE -e.amount_kobo END),0)::bigint FROM ledger_entries e JOIN ledger_journals j ON j.id=e.journal_id AND j.status='posted' AND j.user_id=a.user_id WHERE e.ledger_account_id=a.id) FROM ledger_accounts a JOIN salary_accounts s ON s.id=a.salary_account_id AND s.user_id=a.user_id WHERE a.user_id=$1 AND a.account_role='salary_balance' AND a.account_type='liability' AND a.normal_side='credit' AND a.currency_code='NGN' AND s.provider IN ('local_sandbox','flutterwave') AND s.environment='test'`, user).Scan(&posted)
+	if err == nil {
+		return &posted, "posted_only", nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, "not_integrated", err
+	}
+	var empty bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+ SELECT 1 FROM salary_accounts s WHERE s.user_id=$1 AND s.status='provisioned'
+ AND s.provider IN ('local_sandbox','flutterwave') AND s.environment='test' AND s.currency_code='NGN'
+ AND NOT EXISTS (SELECT 1 FROM ledger_accounts a WHERE a.user_id=s.user_id AND a.account_role='salary_balance')
+ AND NOT EXISTS (SELECT 1 FROM salary_payments p WHERE p.user_id=s.user_id)
+ AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.user_id=s.user_id)
+ )`, user).Scan(&empty)
+	if err != nil {
+		return nil, "not_integrated", err
+	}
+	if empty {
+		zero := int64(0)
+		return &zero, "empty_account", nil
+	}
+	return nil, "not_integrated", nil
 }
