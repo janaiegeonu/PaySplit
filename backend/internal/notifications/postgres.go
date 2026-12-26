@@ -130,3 +130,32 @@ func RegisterHostedReadRoutes(router chi.Router, pool *pgxpool.Pool, env string,
 	router.With(requireAuth).Get("/api/notifications", h.List)
 	return nil
 }
+
+// RegisterHostedPreferenceRoutes registers only authenticated preference reads and writes.
+// Financial events are still derived from the existing ledger-backed view.
+func RegisterHostedPreferenceRoutes(router chi.Router, pool *pgxpool.Pool, env, origin string, requireAuth func(http.Handler) http.Handler) error {
+	if router == nil || requireAuth == nil || !hostedassessment.Allowed(pool, env) || !hostedassessment.ValidOrigin(origin) {
+		return errors.New("hosted assessment notification configuration required")
+	}
+	h := NewHandler(postgresStore{pool}, func(r *http.Request) (string, bool) {
+		u, ok := auth.UserFromContext(r.Context())
+		if !ok {
+			return "", false
+		}
+		return u.ID.String(), true
+	})
+	protect := func(fn http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !hostedassessment.SameOriginJSON(r, origin) {
+				reject(w, 403, "Same-origin JSON request required")
+				return
+			}
+			fn(w, r)
+		}
+	}
+	r := router.With(requireAuth)
+	r.Get("/api/notification-preferences", h.GetPreferences)
+	r.Put("/api/notification-preferences", protect(h.PutPreferences))
+	// Read-state writes are intentionally not registered until the UI exposes them.
+	return nil
+}

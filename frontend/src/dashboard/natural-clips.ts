@@ -17,6 +17,7 @@ export const naturalClips = {
   generic: {text:'You have a notification from PaySplit. Open the notification to read the details.',tone:'neutral'},
   // Exact text from local_notification_events (migration 00021). These clips
   // contain public templates only, never user-specific or financial data.
+  notice_provider_salary: {text:'Synthetic salary received. A confirmed sandbox salary receipt was posted; review gross amount, fees and net balance.',tone:'warm'},
   notice_salary: {text:'Synthetic salary received. A local synthetic salary receipt was posted.',tone:'warm'},
   notice_split_success: {text:'Synthetic salary split evaluated. Salary split evaluation completed. Review the allocation details.',tone:'warm'},
   notice_split_partial: {text:'Synthetic salary split evaluated. Some allocations were unsuccessful. Review the split details.',tone:'careful'},

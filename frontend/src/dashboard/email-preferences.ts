@@ -8,6 +8,6 @@ export function parseEmailPreferences(value:unknown):EmailPreferences {
 }
 export async function emailPreferences(value?:EmailPreferences,signal?:AbortSignal):Promise<EmailPreferences>{
  const r=await fetch('/api/email-notification-preferences',{method:value?'PUT':'GET',credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json',...(value?{'Content-Type':'application/json'}:{})},...(value?{body:JSON.stringify(parseEmailPreferences(value))}:{})})
- if(!r.ok)throw new Error(r.status===401?'Your session expired. Sign in again.':r.status===403?'A verified account and local session are required.':'Email preferences could not be loaded or saved. Reload to confirm.')
+ if(!r.ok)throw new Error(r.status===401?'Your session expired. Sign in again.':r.status===403?'A verified account and valid session are required.':'Email preferences could not be loaded or saved. Reload to confirm.')
  return parseEmailPreferences(await r.json())
 }

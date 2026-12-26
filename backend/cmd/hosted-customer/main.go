@@ -8,6 +8,7 @@ import (
 	"github.com/janaiegeonu/PaySplit/backend/integrations/brevo"
 	"github.com/janaiegeonu/PaySplit/backend/integrations/bytid"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/emailprefs"
 	"github.com/janaiegeonu/PaySplit/backend/internal/kyc"
 	"github.com/janaiegeonu/PaySplit/backend/internal/notifications"
 	"github.com/janaiegeonu/PaySplit/backend/internal/platform/security"
@@ -86,6 +87,15 @@ func main() {
 			}
 			next.ServeHTTP(w, r)
 		}))
+	}
+	if e = h.RegisterHostedAccountManagementRoutes(router, "hosted_customer", origin, requireApproved); e != nil {
+		log.Fatal("Hosted account controls unavailable")
+	}
+	if e = emailprefs.RegisterHostedRoutes(router, pool, "hosted_customer", origin, requireApproved); e != nil {
+		log.Fatal("Hosted email preferences unavailable")
+	}
+	if e = notifications.RegisterHostedPreferenceRoutes(router, pool, "hosted_customer", origin, requireApproved); e != nil {
+		log.Fatal("Hosted notification preferences unavailable")
 	}
 	users.NewHandler(users.NewService(pool)).RegisterRoutes(router, requireApproved)
 	if e = wallets.RegisterRoutes(router, pool, requireApproved); e != nil {

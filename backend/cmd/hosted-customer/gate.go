@@ -110,6 +110,16 @@ func routeAllowed(method, path string) bool {
 	}
 
 	switch path {
+	case "/api/notification-preferences", "/api/email-notification-preferences":
+		return method == "GET" || method == "PUT"
+	case "/api/account-management":
+		return method == "GET"
+	case "/api/account-management/name":
+		return method == "PUT"
+	case "/api/account-management/password", "/api/account-management/revoke-sessions":
+		return method == "POST"
+	case "/api/account-management/closure-review":
+		return method == "GET" || method == "POST"
 	case "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/resend-verification", "/api/auth/verify-email/confirm", "/api/auth/recovery/request", "/api/auth/recovery/reset":
 		return method == "POST"
 	case "/api/auth/verify-email":

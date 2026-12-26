@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 	"net/http"
 )
 
@@ -31,6 +32,17 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAu
 			return errors.New("nonlocal database fallback")
 		}
 	}
+	return registerPreferenceRoutes(router, pool, requireAuth, mutationAllowed)
+}
+
+func RegisterHostedRoutes(router chi.Router, pool *pgxpool.Pool, env, origin string, requireAuth func(http.Handler) http.Handler) error {
+	if router == nil || requireAuth == nil || !hostedassessment.Allowed(pool, env) || !hostedassessment.ValidOrigin(origin) {
+		return errors.New("hosted assessment email preferences configuration required")
+	}
+	return registerPreferenceRoutes(router, pool, requireAuth, func(r *http.Request) bool { return hostedassessment.SameOriginJSON(r, origin) })
+}
+
+func registerPreferenceRoutes(router chi.Router, pool *pgxpool.Pool, requireAuth func(http.Handler) http.Handler, allowMutation func(*http.Request) bool) error {
 	r := router.With(requireAuth)
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -46,8 +58,8 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAu
 		}
 		var p Preferences
 		if r.Method == http.MethodPut {
-			if !mutationAllowed(r) {
-				fail(403, "Local same-site JSON request required")
+			if !allowMutation(r) {
+				fail(403, "Same-origin JSON request required")
 				return
 			}
 			v, err := decode(w, r)

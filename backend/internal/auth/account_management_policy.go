@@ -23,6 +23,9 @@ func accountManagementOrigin(r *http.Request) bool {
 	if err != nil || media != "application/json" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		return false
 	}
+	if approved, _ := r.Context().Value(hostedAccountMutationKey{}).(bool); approved {
+		return true
+	}
 	switch r.Header.Get("Origin") {
 	case "http://localhost:5173", "http://localhost:4173", "http://localhost:8080", "http://127.0.0.1:5173", "http://127.0.0.1:4173", "http://127.0.0.1:8080":
 		return true

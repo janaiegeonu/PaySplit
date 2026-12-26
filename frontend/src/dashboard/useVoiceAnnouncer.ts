@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {normalizeVoice,readVoice,writeVoice,voiceKey,parseVoicePage,parseVoiceEvent,localEnglishVoices,inQuietHours} from './voice'
-import type {VoicePreferences,VoicePage,SpeechLine,VoiceEvent} from './voice'
+import type {VoicePreferences,VoicePage,SpeechLine,VoiceEvent,VoiceMode} from './voice'
 import {personalize,shouldPersonalize,greetingText} from './personal-voice'
 import {completed,remember,pending,noticeLine,checkPreparedClips} from './notification-voice'
 import {usePersonalGreeting} from './usePersonalGreeting'
@@ -10,17 +10,17 @@ import type {Playback} from './voice-player'
 const POLL_MS=15000
 const PREVIEW:SpeechLine=clipLine('welcome')
 const focused=()=>document.visibilityState==='visible'&&document.hasFocus()
-export function useVoiceAnnouncer(owner:string,firstName:string,hidden:boolean,onNotices:(p:VoicePage)=>void,onExpired:()=>void){
- const [prefs,setPrefs]=useState(()=>readVoice(owner)),[armed,setArmed]=useState(false),[voices,setVoices]=useState<SpeechSynthesisVoice[]>([]),[playback,setPlayback]=useState<Playback>({phase:'idle',text:''}),[pollStatus,setPollStatus]=useState<'waiting'|'ready'|'offline'>('waiting'),[storageWarning,setStorageWarning]=useState(false)
+export function useVoiceAnnouncer(owner:string,firstName:string,hidden:boolean,onNotices:(p:VoicePage)=>void,onExpired:()=>void,defaultMode:VoiceMode='smart'){
+ const [prefs,setPrefs]=useState(()=>readVoice(owner,defaultMode)),[armed,setArmed]=useState(false),[voices,setVoices]=useState<SpeechSynthesisVoice[]>([]),[playback,setPlayback]=useState<Playback>({phase:'idle',text:''}),[pollStatus,setPollStatus]=useState<'waiting'|'ready'|'offline'>('waiting'),[storageWarning,setStorageWarning]=useState(false)
  const [naturalStatus,setNaturalStatus]=useState<'idle'|'warming'|'ready'|'failed'>('idle')
  const greeting=usePersonalGreeting(owner,firstName,prefs,hidden)
  const live=useRef({owner,firstName,prefs,hidden,armed,onNotices,onExpired}),player=useRef<VoicePlayer|null>(null),seen=useRef(new Set<string>()),blocked=useRef(false),manualRetry=useRef<{line:SpeechLine;id?:string}|null>(null),inFlight=useRef<AbortController|null>(null),pollNow=useRef<()=>void>(()=>{}),queue=useRef<VoiceEvent[]>([]),playing=useRef(false),runVersion=useRef(0)
  useLayoutEffect(()=>{live.current={owner,firstName,prefs,hidden,armed,onNotices,onExpired}},[owner,firstName,prefs,hidden,armed,onNotices,onExpired])
  function clear(){manualRetry.current=null;runVersion.current++;queue.current=[];playing.current=false;player.current?.stop()}
  function disarm(){live.current.armed=false;setArmed(false);clear()}
- useLayoutEffect(()=>{const next=readVoice(owner);seen.current=completed(owner);queue.current=[];blocked.current=false;live.current.prefs=next;live.current.armed=!!owner&&next.enabled;setPrefs(next);setArmed(live.current.armed);setPollStatus('waiting');setStorageWarning(false);const instance=new VoicePlayer(setPlayback);player.current=instance;return()=>{runVersion.current++;queue.current=[];playing.current=false;inFlight.current?.abort();instance.dispose();if(player.current===instance)player.current=null}},[owner])
+ useLayoutEffect(()=>{const next=readVoice(owner,defaultMode);seen.current=completed(owner);queue.current=[];blocked.current=false;live.current.prefs=next;live.current.armed=!!owner&&next.enabled;setPrefs(next);setArmed(live.current.armed);setPollStatus('waiting');setStorageWarning(false);const instance=new VoicePlayer(setPlayback);player.current=instance;return()=>{runVersion.current++;queue.current=[];playing.current=false;inFlight.current?.abort();instance.dispose();if(player.current===instance)player.current=null}},[owner])
  useEffect(()=>{const refresh=()=>{try{setVoices(localEnglishVoices(window.speechSynthesis.getVoices()))}catch{setVoices([])}};refresh();const s=window.speechSynthesis;s?.addEventListener('voiceschanged',refresh);return()=>s?.removeEventListener('voiceschanged',refresh)},[])
- useEffect(()=>{const sync=(ev:StorageEvent)=>{if(ev.key===voiceKey(owner)){const next=readVoice(owner);live.current.prefs=next;setPrefs(next);clear();live.current.armed=next.enabled;setArmed(next.enabled);blocked.current=false;pollNow.current()}};window.addEventListener('storage',sync);return()=>window.removeEventListener('storage',sync)},[owner])
+ useEffect(()=>{const sync=(ev:StorageEvent)=>{if(ev.key===voiceKey(owner)){const next=readVoice(owner,defaultMode);live.current.prefs=next;setPrefs(next);clear();live.current.armed=next.enabled;setArmed(next.enabled);blocked.current=false;pollNow.current()}};window.addEventListener('storage',sync);return()=>window.removeEventListener('storage',sync)},[owner])
  // Fetch only small public audio files; no runtime model or worker is needed.
  useEffect(()=>{if(!owner||!prefs.enabled||prefs.engine!=='natural'){setNaturalStatus('idle');return}let alive=true;const abort=new AbortController();setNaturalStatus('warming');void checkPreparedClips(window.location.href,abort.signal).then(ok=>{if(alive)setNaturalStatus(ok?'ready':'failed')});return()=>{alive=false;abort.abort()}},[owner,prefs.enabled,prefs.engine])
  // Privacy changes must stop even an already-started detailed utterance.
