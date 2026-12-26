@@ -97,6 +97,31 @@ func (f *FlutterwaveFlow) processIncoming(ctx context.Context, event uuid.UUID, 
 	if e != nil {
 		return e
 	}
+	if f.hostedAssessment {
+		// Never silently consume a pay cycle with active beneficiary rules while payouts are off.
+		// Leave its verified event pending until payout capability is explicitly enabled.
+		if f.PayoutEnc == nil {
+			for _, rule := range rules {
+				if rule.DestinationType == "beneficiary" {
+					return ErrUnsafeEnvironment
+				}
+			}
+		}
+		if ev.AmountKobo > hostedReceiptMaxKobo {
+			return ErrInvalid
+		}
+		// Serialize the small assessment budget across workers, after the owner lock.
+		if _, e = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(427531601434)`); e != nil {
+			return e
+		}
+		var count int64
+		if e = tx.QueryRow(ctx, `SELECT count(*) FROM salary_payments WHERE provider='flutterwave' AND environment='sandbox' AND payment_origin='provider'`).Scan(&count); e != nil {
+			return e
+		}
+		if count >= hostedReceiptLimit {
+			return ErrUnsafeEnvironment
+		}
+	}
 	if e = f.preparePayoutRules(ctx, tx, user, rules); e != nil {
 		return e
 	}

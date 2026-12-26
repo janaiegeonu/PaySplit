@@ -188,7 +188,8 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 	budget := &mailBudget{}
 	kycLim := &limiter{}
 	allowKYC := len(kycEnabled) >= 1 && kycEnabled[0]
-	allowConfig := len(kycEnabled) == 2 && allowKYC && kycEnabled[1]
+	allowConfig := len(kycEnabled) >= 2 && allowKYC && kycEnabled[1]
+	allowExecution := len(kycEnabled) == 3 && allowConfig && kycEnabled[2]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, private")
 		w.Header().Set("CDN-Cache-Control", "no-store")
@@ -200,6 +201,25 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 		if r.URL.Path == "/health" || r.URL.Path == "/ready" {
 			health.ServeHTTP(w, r)
+			return
+		}
+		// Provider callbacks are not browser requests. Only the exact route bypasses
+		// browser Origin checks; the flow verifies the provider secret before DB access.
+		if r.URL.Path == "/webhooks/flutterwave" {
+			if !allowExecution || r.Method != http.MethodPost || r.URL.RawPath != "" || r.URL.RawQuery != "" {
+				http.NotFound(w, r)
+				return
+			}
+			if len(r.Header.Values("Origin")) != 0 || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				http.Error(w, "Provider callback required", 403)
+				return
+			}
+			mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mt != "application/json" {
+				http.Error(w, "JSON required", 415)
+				return
+			}
+			next.ServeHTTP(w, r)
 			return
 		}
 		if (!routeAllowed(r.Method, r.URL.Path) && !(allowKYC && kycRoute(r.Method, r.URL.Path)) && !(allowConfig && financialConfigRoute(r.Method, r.URL.Path))) || r.URL.RawPath != "" {

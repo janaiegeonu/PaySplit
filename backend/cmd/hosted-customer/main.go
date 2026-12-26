@@ -25,6 +25,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 )
 
@@ -145,6 +147,12 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
+	executionEnabled, payoutCap, e := executionConfig(os.Getenv("ENABLE_HOSTED_FLUTTERWAVE_INCOMING"), os.Getenv("ENABLE_HOSTED_FLUTTERWAVE_PAYOUTS"), os.Getenv("FLUTTERWAVE_FEE_POLICY"), os.Getenv("FLUTTERWAVE_PAYOUT_FEE_CAP_KOBO"), configEnabled)
+	if e != nil {
+		log.Fatal(e)
+	}
+	workerCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if configEnabled {
 		flw, err := flutterwavesandbox.New(os.Getenv("FLUTTERWAVE_SECRET_KEY"))
 		if err != nil {
@@ -174,14 +182,28 @@ func main() {
 		if err = splitrules.RegisterRoutes(router, pool, "hosted_customer", requireApproved); err != nil {
 			log.Fatal("Hosted split rule configuration refused")
 		}
+		if executionEnabled {
+			flow, err := salarypayments.NewHostedFlutterwaveFlow(pool, flw, enc, os.Getenv("FLUTTERWAVE_WEBHOOK_SECRET"), "hosted_customer", benEnc, payoutCap)
+			if err != nil {
+				log.Fatal("Hosted Flutterwave execution configuration refused")
+			}
+			router.Post("/webhooks/flutterwave", flow.Webhook)
+			go flow.Run(workerCtx)
+		}
 	}
-	log.Printf("Hosted financial configuration enabled=%t; execution remains disabled", configEnabled)
+	log.Printf("Hosted financial configuration=%t; verified sandbox receipt processing=%t; sandbox payouts=%t", configEnabled, executionEnabled, payoutCap > 0)
 	port, e := listenPort(os.Getenv("PORT"))
 	if e != nil {
 		log.Fatal(e)
 	}
-	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails, kycEnabled, configEnabled), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 75 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
-	log.Printf("PaySplit hosted customer API: open registration=%t; history and salary schedule enabled; sandbox KYC=%t; no money movement or admin routes", emails["*"], kycEnabled)
+	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails, kycEnabled, configEnabled, executionEnabled), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 75 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
+	log.Printf("PaySplit hosted customer API: open registration=%t; sandbox KYC=%t; no live money or admin routes", emails["*"], kycEnabled)
+	go func() {
+		<-workerCtx.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
 	if e = srv.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		log.Fatal("Server stopped")
 	}

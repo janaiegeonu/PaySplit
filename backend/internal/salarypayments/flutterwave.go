@@ -22,13 +22,14 @@ import (
 )
 
 type FlutterwaveFlow struct {
-	Pool          *pgxpool.Pool
-	Client        *flutterwavesandbox.Client
-	Enc           *security.Encryptor
-	Secret        string
-	AllowIncoming bool
-	PayoutEnc     *security.Encryptor
-	PayoutCap     int64
+	Pool             *pgxpool.Pool
+	Client           *flutterwavesandbox.Client
+	Enc              *security.Encryptor
+	Secret           string
+	AllowIncoming    bool
+	PayoutEnc        *security.Encryptor
+	PayoutCap        int64
+	hostedAssessment bool
 }
 
 func NewFlutterwaveFlow(pool *pgxpool.Pool, c *flutterwavesandbox.Client, enc *security.Encryptor, secret, env string) (*FlutterwaveFlow, error) {
@@ -175,7 +176,7 @@ func (f *FlutterwaveFlow) processBatch(ctx context.Context) {
 			} else {
 				continue
 			}
-		} else if e == nil {
+		} else if e == nil && !f.hostedAssessment {
 			var run uuid.UUID
 			run, e = uuid.Parse(runID)
 			if e == nil {
