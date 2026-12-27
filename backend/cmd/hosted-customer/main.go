@@ -106,6 +106,11 @@ func main() {
 		log.Fatal("Invalid hosted admin flag")
 	}
 	adminEmail := os.Getenv("HOSTED_ADMIN_EMAIL")
+	adminRecovery, recoveryFlagErr := hostedFlag(os.Getenv("ENABLE_HOSTED_ADMIN_RECOVERY"))
+	if recoveryFlagErr != nil {
+		log.Print("Hosted administrator recovery disabled: invalid flag")
+		adminRecovery = false
+	}
 	if adminEnabled {
 		if e = admin.RegisterHostedRoutes(router, pool, "hosted_customer", adminEmail); e != nil {
 			log.Fatal("Hosted admin configuration invalid")
@@ -187,6 +192,11 @@ func main() {
 	adminPayins, e := hostedFlag(os.Getenv("ENABLE_HOSTED_ADMIN_PAYIN"))
 	if e != nil || (adminPayins && (!adminEnabled || !executionEnabled)) {
 		log.Fatal("Hosted admin pay-ins require hosted admin and execution")
+	}
+	if adminEnabled {
+		if e = admin.RegisterHostedWorkspaceRoutes(router, pool, "hosted_customer", adminEmail, origin, adminRecovery, adminPayins, executionEnabled, payoutCap > 0, mailer); e != nil {
+			log.Fatal("Hosted administrator workspace configuration invalid")
+		}
 	}
 	workerCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

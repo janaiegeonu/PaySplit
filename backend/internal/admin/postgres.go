@@ -228,7 +228,7 @@ func registerObserverRoutes(router chi.Router, pool *pgxpool.Pool, hostedEmail s
 	h := NewHandler(postgresStore{pool: pool, dummy: dummy, hostedEmail: hostedEmail})
 	router.Post("/api/admin/login", h.Login)
 	router.Post("/api/admin/logout", h.Logout)
-	for _, resource := range []string{"me", "overview", "users", "salary-payments", "audit"} {
+	for _, resource := range []string{"me", "overview", "users", "salary-payments", "audit", "analytics"} {
 		res := resource
 		router.Get("/api/admin/"+res, func(w http.ResponseWriter, r *http.Request) { h.Read(w, r, res, "") })
 	}
@@ -239,6 +239,9 @@ func registerObserverRoutes(router chi.Router, pool *pgxpool.Pool, hostedEmail s
 	}
 	router.Get("/api/admin/salary-payments/{paymentID}", func(w http.ResponseWriter, r *http.Request) {
 		h.Read(w, r, "salary-payment", chi.URLParam(r, "paymentID"))
+	})
+	router.Get("/api/admin/split-executions/{executionID}", func(w http.ResponseWriter, r *http.Request) {
+		h.Read(w, r, "split-execution", chi.URLParam(r, "executionID"))
 	})
 	router.Get("/api/admin/split-executions/{executionID}/allocations", func(w http.ResponseWriter, r *http.Request) {
 		h.Read(w, r, "allocations", chi.URLParam(r, "executionID"))

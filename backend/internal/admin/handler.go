@@ -45,6 +45,7 @@ type LoginResult struct {
 }
 type Query struct {
 	Resource, ID, Search, UserID string
+	Status, DateFrom, DateTo     string
 	Limit, Offset                int
 }
 type Store interface {
@@ -219,7 +220,7 @@ func parseQuery(r *http.Request, resource, id string) (Query, error) {
 		x := values[0]
 		switch k {
 		case "limit", "offset":
-			if resource == "me" || resource == "overview" || resource == "user" || resource == "salary-payment" {
+			if resource == "me" || resource == "overview" || resource == "user" || resource == "salary-payment" || resource == "split-execution" || resource == "analytics" {
 				return q, ErrInvalid
 			}
 			n, e := strconv.Atoi(x)
@@ -238,7 +239,7 @@ func parseQuery(r *http.Request, resource, id string) (Query, error) {
 				q.Offset = n
 			}
 		case "q":
-			if resource != "users" || len(x) > 100 || strings.IndexFunc(x, unicode.IsControl) >= 0 {
+			if (resource != "users" && resource != "salary-payments") || len(x) > 100 || strings.IndexFunc(x, unicode.IsControl) >= 0 {
 				return q, ErrInvalid
 			}
 			q.Search = strings.TrimSpace(x)
@@ -247,9 +248,35 @@ func parseQuery(r *http.Request, resource, id string) (Query, error) {
 				return q, ErrInvalid
 			}
 			q.UserID = x
+		case "status":
+			if resource != "salary-payments" {
+				return q, ErrInvalid
+			}
+			switch x {
+			case "pending", "confirmed", "failed", "reversed", "requires_reconciliation":
+				q.Status = x
+			default:
+				return q, ErrInvalid
+			}
+		case "from", "to":
+			if resource != "salary-payments" {
+				return q, ErrInvalid
+			}
+			d, err := time.Parse("2006-01-02", x)
+			if err != nil || d.Format("2006-01-02") != x || d.Year() < 2000 || d.Year() > 9999 {
+				return q, ErrInvalid
+			}
+			if k == "from" {
+				q.DateFrom = x
+			} else {
+				q.DateTo = x
+			}
 		default:
 			return q, ErrInvalid
 		}
+	}
+	if q.DateFrom != "" && q.DateTo != "" && q.DateFrom > q.DateTo {
+		return q, ErrInvalid
 	}
 	return q, nil
 }

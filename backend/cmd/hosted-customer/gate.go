@@ -359,9 +359,11 @@ func googleRoute(method, path string, enabled bool) bool {
 }
 func adminRoute(method, path string, execution bool) bool {
 	switch path {
-	case "/api/admin/login", "/api/admin/logout":
+	case "/api/admin/login", "/api/admin/logout", "/api/admin/security/password", "/api/admin/security/recovery/request", "/api/admin/security/recovery/reset":
 		return method == "POST"
-	case "/api/admin/me", "/api/admin/overview", "/api/admin/users", "/api/admin/salary-payments", "/api/admin/audit":
+	case "/api/admin/workspace/profile":
+		return method == "GET" || method == "PUT"
+	case "/api/admin/me", "/api/admin/overview", "/api/admin/users", "/api/admin/salary-payments", "/api/admin/audit", "/api/admin/analytics", "/api/admin/workspace/capabilities", "/api/admin/security/capability":
 		return method == "GET"
 	case "/api/admin/flutterwave/payins", "/api/admin/flutterwave/payins/preview":
 		return execution && method == "POST"
@@ -392,7 +394,7 @@ func adminRoute(method, path string, execution bool) bool {
 		case "/api/admin/salary-payments/":
 			return len(p) == 1
 		case "/api/admin/split-executions/":
-			return len(p) == 2 && p[1] == "allocations"
+			return len(p) == 1 || (len(p) == 2 && p[1] == "allocations")
 		case "/api/admin/flutterwave/payins/":
 			return execution && len(p) == 1
 		}

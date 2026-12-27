@@ -1,3 +1,5 @@
+> Administrator instructions in this historical document are superseded by `PHASE_16_14F3C_1A_ADMIN_COMPLETE.md`: canonical `/admin`, minimum 8-character password policy, hosted recovery and explicit pay-in permission.
+
 # PaySplit — 16.14F3B.2B + 16.14F3C.1 + 16.14F3C.2
 
 Candidate incremental update based on PaySplit-current-source.zip. No new migration or dependency is intended. Do not enable real-money operation. Existing migration history, provider permissions and sandbox controls remain required.

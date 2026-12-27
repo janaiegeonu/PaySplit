@@ -56,6 +56,11 @@ func RegisterSecurityRoutes(router chi.Router, pool *pgxpool.Pool, env string) e
 			log.Print("[admin-security] mail accepted by SMTP")
 		}
 	}
+	registerSecurityRoutes(r, pool, recipient, enabled, send, "")
+	return nil
+}
+
+func registerSecurityRoutes(r chi.Router, pool *pgxpool.Pool, recipient string, enabled bool, send func(string, string, bool), hostedEmail string) {
 	budget := &securityBudget{}
 	r.Get("/api/admin/security/capability", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]bool{"recoveryEnabled": enabled})
@@ -68,7 +73,7 @@ func RegisterSecurityRoutes(router chi.Router, pool *pgxpool.Pool, env string) e
 		}
 		v, ok := decodeSecurity(w, r)
 		if !ok || !newAdminPasswordOK(v) || !ValidPassword(v.CurrentPassword) || v.Email != "" || v.Token != "" || v.CurrentPassword == v.NewPassword {
-			fail(w, 400, "Enter current password, a different matching new password (8-72 bytes), and confirm")
+			fail(w, 400, "Enter current password, a different matching new password (at least 8 characters, at most 72 bytes), and confirm")
 			return
 		}
 		adminCredentialGate.Lock()
@@ -82,6 +87,9 @@ func RegisterSecurityRoutes(router chi.Router, pool *pgxpool.Pool, env string) e
 		}
 		defer rollback(tx)
 		a, e := authenticate(ctx, tx, token)
+		if e == nil && hostedEmail != "" && a.Email != hostedEmail {
+			e = ErrUnauthorized
+		}
 		if e != nil {
 			handleError(w, e)
 			return
@@ -156,7 +164,7 @@ func RegisterSecurityRoutes(router chi.Router, pool *pgxpool.Pool, env string) e
 				var id, hash string
 				var n int64
 				var recent bool
-				e = tx.QueryRow(ctx, `SELECT id::text,password_hash FROM admin_accounts WHERE email=$1 AND status='active' FOR UPDATE`, email).Scan(&id, &hash)
+				e = tx.QueryRow(ctx, `SELECT id::text,password_hash FROM admin_accounts WHERE email=$1 AND status='active' AND role='observer' FOR UPDATE`, email).Scan(&id, &hash)
 				if e != nil {
 					return
 				}
@@ -174,6 +182,9 @@ func RegisterSecurityRoutes(router chi.Router, pool *pgxpool.Pool, env string) e
 				}
 				_, e = tx.Exec(ctx, `INSERT INTO admin_recovery_tokens(admin_id,token_hash,credential_fingerprint,expires_at) VALUES($1::text::uuid,$2,$3,now()+interval '15 minutes')`, id, hashToken(raw), hashToken(hash))
 				if e != nil {
+					return
+				}
+				if e = audit(ctx, tx, id, "admin_recovery_requested", "admin_account", id); e != nil {
 					return
 				}
 				if tx.Commit(ctx) == nil {
@@ -208,7 +219,7 @@ func RegisterSecurityRoutes(router chi.Router, pool *pgxpool.Pool, env string) e
 		}
 		defer rollback(tx)
 		var id, hash string
-		e = tx.QueryRow(ctx, `SELECT id::text,password_hash FROM admin_accounts WHERE email=$1 AND status='active' FOR UPDATE`, recipient).Scan(&id, &hash)
+		e = tx.QueryRow(ctx, `SELECT id::text,password_hash FROM admin_accounts WHERE email=$1 AND status='active' AND role='observer' FOR UPDATE`, recipient).Scan(&id, &hash)
 		if errors.Is(e, pgx.ErrNoRows) {
 			fail(w, 400, "Invalid or expired recovery link")
 			return
@@ -245,5 +256,4 @@ func RegisterSecurityRoutes(router chi.Router, pool *pgxpool.Pool, env string) e
 		send(recipient, "", true)
 		reply(w, 200, map[string]bool{"ok": true})
 	})
-	return nil
 }

@@ -207,11 +207,50 @@ func registerFlutterwaveRoutes(r chi.Router, f *salarypayments.FlutterwaveFlow, 
 			handleError(w, e)
 			return
 		}
+		eligible := false
+		reason := "Sandbox pay-in initiation is disabled"
+		if enabled && !permitted {
+			reason = "Administrator pay-in permission is required"
+		}
+		if enabled && permitted {
+			uid, parseErr := uuid.Parse(user)
+			if parseErr != nil {
+				handleError(w, ErrInvalid)
+				return
+			}
+			_, account, previewErr := f.FlutterwavePreview(ctx, tx, uid, 1)
+			switch {
+			case previewErr != nil:
+				switch paymentError(previewErr) {
+				case ErrPayinIneligible:
+					reason = "Current verified sandbox KYC and active email-verified account required"
+				case ErrPayinUnavailable:
+					reason = "Provisioned Flutterwave sandbox account or compatible split configuration required"
+				default:
+					handleError(w, previewErr)
+					return
+				}
+			case hostedEmail != "" && !strings.HasPrefix(account.Reference, "MockFLWRef-"):
+				reason = "Provider test-account binding is required"
+			default:
+				var open bool
+				if e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM flutterwave_payin_runs WHERE salary_account_id=$1 AND state<>'processed')`, account.ID).Scan(&open); e != nil {
+					handleError(w, e)
+					return
+				}
+				if open {
+					reason = "A previous provider run is awaiting reconciliation"
+				} else {
+					eligible = true
+					reason = "Ready for a fresh server-side amount review"
+				}
+			}
+		}
 		if e = audit(ctx, tx, a.ID, "admin_read", "flutterwave_payin_runs", user); e != nil {
 			handleError(w, e)
 			return
 		}
-		rows, e := tx.Query(ctx, `SELECT jsonb_build_object('id',r.id,'state',r.state,'chargeId',r.charge_id,'requestId',r.request_id,'amountKobo',r.amount_kobo,'adminId',r.admin_id,'createdAt',r.created_at,'salaryPaymentId',r.salary_payment_id,'splitExecutionId',r.split_execution_id,'feeKobo',z.fee_kobo,'settledKobo',z.settled_kobo,'splitStatus',x.status) FROM flutterwave_payin_runs r LEFT JOIN flutterwave_salary_evidence z ON z.salary_payment_id=r.salary_payment_id LEFT JOIN split_executions x ON x.id=r.split_execution_id WHERE r.user_id=$1::text::uuid ORDER BY r.created_at DESC LIMIT 100`, user)
+		rows, e := tx.Query(ctx, `SELECT jsonb_build_object('id',r.id,'state',r.state,'chargeId',r.charge_id,'requestId',r.request_id,'amountKobo',r.amount_kobo,'adminId',r.admin_id,'createdAt',r.created_at,'salaryPaymentId',r.salary_payment_id,'splitExecutionId',r.split_execution_id,'feeKobo',z.fee_kobo,'settledKobo',z.settled_kobo,'confirmedAmountKobo',z.gross_kobo,'providerReference',p.provider_payment_reference,'splitStatus',x.status) FROM flutterwave_payin_runs r LEFT JOIN flutterwave_salary_evidence z ON z.salary_payment_id=r.salary_payment_id LEFT JOIN split_executions x ON x.id=r.split_execution_id LEFT JOIN salary_payments p ON p.id=r.salary_payment_id AND p.user_id=r.user_id WHERE r.user_id=$1::text::uuid ORDER BY r.created_at DESC LIMIT 100`, user)
 		if e != nil {
 			handleError(w, e)
 			return
@@ -235,7 +274,7 @@ func registerFlutterwaveRoutes(r chi.Router, f *salarypayments.FlutterwaveFlow, 
 			handleError(w, e)
 			return
 		}
-		reply(w, 200, map[string]any{"items": items, "simulated": true, "enabled": enabled && permitted})
+		reply(w, 200, map[string]any{"items": items, "simulated": true, "enabled": enabled && permitted, "eligible": eligible, "reason": reason})
 	})
 	return nil
 }
