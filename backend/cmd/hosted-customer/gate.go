@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/mail"
@@ -211,18 +212,22 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 		// browser Origin checks; the flow verifies the provider secret before DB access.
 		if r.URL.Path == "/webhooks/flutterwave" {
 			if !allowExecution || r.Method != http.MethodPost || r.URL.RawPath != "" || r.URL.RawQuery != "" {
+				log.Printf("Flutterwave webhook gate rejected: route_policy execution_enabled=%t post=%t rawpath=%t query=%t", allowExecution, r.Method == http.MethodPost, r.URL.RawPath != "", r.URL.RawQuery != "")
 				http.NotFound(w, r)
 				return
 			}
 			if len(r.Header.Values("Origin")) != 0 || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				log.Print("Flutterwave webhook gate rejected: browser_origin_policy")
 				http.Error(w, "Provider callback required", 403)
 				return
 			}
 			mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || mt != "application/json" {
+				log.Print("Flutterwave webhook gate rejected: content_type")
 				http.Error(w, "JSON required", 415)
 				return
 			}
+			log.Print("Flutterwave webhook gate accepted")
 			next.ServeHTTP(w, r)
 			return
 		}

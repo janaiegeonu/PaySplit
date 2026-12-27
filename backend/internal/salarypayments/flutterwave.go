@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/janaiegeonu/PaySplit/backend/internal/flutterwavesandbox"
 	"github.com/janaiegeonu/PaySplit/backend/internal/kyc"
@@ -98,7 +99,7 @@ func (f *FlutterwaveFlow) Webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	h := r.Header.Values("verif-hash")
 	if len(h) != 1 || subtle.ConstantTimeCompare([]byte(h[0]), []byte(f.Secret)) != 1 {
-		log.Print("Flutterwave webhook rejected: authentication")
+		log.Printf("Flutterwave webhook rejected: authentication header_count=%d", len(h))
 		w.WriteHeader(401)
 		return
 	}
@@ -127,10 +128,11 @@ func (f *FlutterwaveFlow) Webhook(w http.ResponseWriter, r *http.Request) {
 	key := fmt.Sprintf("%s:%d", v.Event, v.Data.ID)
 	_, e = f.Pool.Exec(r.Context(), `INSERT INTO provider_events(provider,environment,external_event_id,event_type,provider_reference,payload_hash,sanitized_payload,signature_verified) VALUES('flutterwave','sandbox',$1,$2,$3,$4,jsonb_build_object('id',$3::text),true) ON CONFLICT(provider,environment,external_event_id) DO NOTHING`, key, v.Event, fmt.Sprint(v.Data.ID), hex.EncodeToString(digest[:]))
 	if e != nil {
-		log.Printf("Flutterwave webhook persistence failed: error_type=%T", e)
+		log.Printf("Flutterwave webhook persistence failed: error_type=%T sqlstate=%s", e, flutterwaveSQLState(e))
 		w.WriteHeader(503)
 		return
 	}
+	log.Printf("Flutterwave webhook accepted: charge_or_transfer_id=%d", v.Data.ID)
 	w.WriteHeader(200)
 }
 
@@ -218,12 +220,22 @@ func (f *FlutterwaveFlow) ReconcileHostedRun(ctx context.Context, run, admin uui
 	return f.processVerifiedRun(ctx, run, chargeID, admin)
 }
 
-func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID, chargeID int64, admin uuid.UUID) error {
+func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID, chargeID int64, admin uuid.UUID) (retErr error) {
+	stage := "provider_api"
+	defer func() {
+		if retErr != nil {
+			log.Printf("Flutterwave run blocked: run=%s charge=%d stage=%s error_type=%T sqlstate=%s", run, chargeID, stage, retErr, flutterwaveSQLState(retErr))
+		} else {
+			log.Printf("Flutterwave run completed: run=%s charge=%d", run, chargeID)
+		}
+	}()
 	c, e := f.Client.Charge(ctx, chargeID)
 	if e != nil {
 		log.Printf("Flutterwave run verification unavailable: run=%s", run)
 		return e
 	}
+	stage = "provider_evidence"
+	log.Printf("Flutterwave verified fields: charge=%d receiving_account_present=%t receiving_account_last4_available=%t", chargeID, c.Meta.Account != "", len(c.Meta.Account) == 10)
 	ev, e := c.Evidence()
 	if e != nil {
 		log.Printf("Flutterwave run evidence rejected: run=%s", run)
@@ -232,6 +244,7 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 	if ev.SettledKobo == nil || ev.AmountKobo > MaxPayinKobo {
 		return ErrInvalid
 	}
+	stage = "begin_transaction"
 	tx, e := f.Pool.Begin(ctx)
 	if e != nil {
 		return e
@@ -242,14 +255,17 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 	var state string
 	var storedCharge int64
 	// Find owner first, then lock user/KYC/account before locking run, matching admin lock order.
+	stage = "run_owner"
 	e = tx.QueryRow(ctx, `SELECT user_id FROM flutterwave_payin_runs WHERE id=$1`, run).Scan(&user)
 	if e != nil {
 		return e
 	}
+	stage = "customer_eligibility_and_account"
 	a, e := flutterwaveAccount(ctx, tx, user)
 	if e != nil {
 		return e
 	}
+	stage = "run_binding"
 	e = tx.QueryRow(ctx, `SELECT salary_account_id,amount_kobo,state,charge_id FROM flutterwave_payin_runs WHERE id=$1 AND user_id=$2 FOR UPDATE`, run, user).Scan(&salary, &amount, &state, &storedCharge)
 	if e != nil {
 		return e
@@ -257,6 +273,7 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 	if state == "processed" {
 		// A genuine late webhook after API reconciliation is acknowledged but
 		// never posts another receipt. The original event remains unchanged.
+		stage = "ignore_late_webhook"
 		if _, e = tx.Exec(ctx, `UPDATE provider_events SET processing_status='ignored',failure_reason='receipt_already_processed',processed_at=NOW() WHERE provider='flutterwave' AND environment='sandbox' AND external_event_id=$1 AND signature_verified AND processing_status='received'`, fmt.Sprintf("charge.completed:%d", chargeID)); e != nil {
 			return e
 		}
@@ -265,14 +282,18 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 	if state != "awaiting_event" || salary != a.ID || storedCharge != chargeID {
 		return ErrConflict
 	}
+	stage = "account_decryption"
 	plain, e := f.Enc.Decrypt(a.Cipher, []byte("paysplit:salary-account:v1:"+user.String()+":"+a.ID.String()))
 	if e != nil {
 		return e
 	}
+	stage = "provider_account_reference_amount_match"
+	log.Printf("Flutterwave binding checks: charge=%d reference_match=%t account_match=%t amount_match=%t", chargeID, c.Ref == a.RequestRef, c.Meta.Account == string(plain), ev.AmountKobo == amount)
 	if ev, e = c.Match(a.RequestRef, string(plain), amount); e != nil {
 		log.Printf("Flutterwave run account/reference/amount mismatch: run=%s", run)
 		return e
 	}
+	stage = "provider_event_record"
 	var event uuid.UUID
 	source := "flutterwave_verified_webhook"
 	if admin != uuid.Nil {
@@ -301,6 +322,7 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 		return e
 	}
 	// This flow refuses any prior simulator activity on the same customer, to avoid mixing funds.
+	stage = "mixed_history_check"
 	var mixed bool
 	e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM transactions WHERE user_id=$1 AND (provider IS DISTINCT FROM 'flutterwave' OR provider_environment IS DISTINCT FROM 'sandbox' OR status IN ('pending','processing','requires_reconciliation')))`, user).Scan(&mixed)
 	if e != nil {
@@ -309,10 +331,12 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 	if mixed {
 		return errors.New("mixed provider history requires review")
 	}
+	stage = "load_active_rules"
 	rules, e := loadSplitRules(ctx, tx, user)
 	if e != nil {
 		return e
 	}
+	stage = "sandbox_payout_policy"
 	if f.hostedAssessment {
 		if amount > hostedReceiptMaxKobo {
 			return ErrInvalid
@@ -325,17 +349,21 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 			}
 		}
 	}
+	stage = "prepare_rules"
 	if e = f.preparePayoutRules(ctx, tx, user, rules); e != nil {
 		return e
 	}
+	stage = "plan_split"
 	plan, e := planSplitAvailable(amount, *ev.SettledKobo, rules)
 	if e != nil {
 		return e
 	}
+	stage = "post_receipt_and_ledger"
 	payment, balance, e := postFlutterwaveReceipt(ctx, tx, user, salary, event, ev)
 	if e != nil {
 		return e
 	}
+	stage = "post_split_or_manual_availability"
 	var execution any
 	if f.hostedAssessment && f.HostedManual && len(rules) == 0 {
 		if e = markManualAvailable(ctx, tx, user, payment); e != nil {
@@ -348,19 +376,23 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 		}
 		execution = result.ID
 	}
+	stage = "finalize_provider_event"
 	_, e = tx.Exec(ctx, `UPDATE provider_events SET processing_status='processed',processed_at=NOW() WHERE id=$1`, event)
 	if e != nil {
 		return e
 	}
+	stage = "finalize_run"
 	_, e = tx.Exec(ctx, `UPDATE flutterwave_payin_runs SET state='processed',salary_payment_id=$2,split_execution_id=$3::text::uuid WHERE id=$1`, run, payment, execution)
 	if e != nil {
 		return e
 	}
+	stage = "audit_reconciliation"
 	if admin != uuid.Nil {
 		if _, e = tx.Exec(ctx, `INSERT INTO audit_logs(actor_type,actor_id,action,entity_type,entity_id,metadata) VALUES('admin',$1,'flutterwave_payin_reconciled','flutterwave_payin_run',$2,jsonb_build_object('source',$3::text,'chargeId',$4::bigint,'salaryPaymentId',$5::uuid::text))`, admin, run, source, chargeID, payment); e != nil {
 			return e
 		}
 	}
+	stage = "commit"
 	return tx.Commit(ctx)
 }
 func postFlutterwaveReceipt(ctx context.Context, tx pgx.Tx, user, salary, event uuid.UUID, ev flutterwavesandbox.Evidence) (uuid.UUID, uuid.UUID, error) {
@@ -414,4 +446,13 @@ func postFlutterwaveReceiptOrigin(ctx context.Context, tx pgx.Tx, user, salary, 
 		return zero, zero, e
 	}
 	return p, b, nil
+}
+
+// SQLSTATE identifies a database error category without exposing query values.
+func flutterwaveSQLState(err error) string {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		return pg.Code
+	}
+	return "none"
 }
