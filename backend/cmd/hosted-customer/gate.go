@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Hosted assessment gate. No payment or admin execution routes.
+// Hosted assessment gate: explicitly scoped sandbox capabilities only.
 func httpsOrigin(raw string) (string, error) {
 	u, e := url.Parse(raw)
 	if e != nil || u == nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || u.Port() != "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.Host != strings.ToLower(u.Host) || !strings.Contains(u.Hostname(), ".") {
@@ -189,7 +189,11 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 	kycLim := &limiter{}
 	allowKYC := len(kycEnabled) >= 1 && kycEnabled[0]
 	allowConfig := len(kycEnabled) >= 2 && allowKYC && kycEnabled[1]
-	allowExecution := len(kycEnabled) == 3 && allowConfig && kycEnabled[2]
+	allowExecution := len(kycEnabled) >= 3 && allowConfig && kycEnabled[2]
+	allowManual := len(kycEnabled) >= 4 && allowExecution && kycEnabled[3]
+	allowAdmin := len(kycEnabled) >= 5 && kycEnabled[4]
+	allowGoogle := len(kycEnabled) >= 6 && kycEnabled[5]
+	googleLim := &limiter{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, private")
 		w.Header().Set("CDN-Cache-Control", "no-store")
@@ -222,7 +226,7 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 			next.ServeHTTP(w, r)
 			return
 		}
-		if (!routeAllowed(r.Method, r.URL.Path) && !(allowKYC && kycRoute(r.Method, r.URL.Path)) && !(allowConfig && financialConfigRoute(r.Method, r.URL.Path))) || r.URL.RawPath != "" {
+		if (!routeAllowed(r.Method, r.URL.Path) && !(allowKYC && kycRoute(r.Method, r.URL.Path)) && !(allowConfig && financialConfigRoute(r.Method, r.URL.Path)) && !(allowManual && manualRoute(r.Method, r.URL.Path)) && !(allowAdmin && adminRoute(r.Method, r.URL.Path, allowExecution)) && !googleRoute(r.Method, r.URL.Path, allowGoogle)) || r.URL.RawPath != "" {
 			http.NotFound(w, r)
 			return
 		}
@@ -235,7 +239,15 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 			http.Error(w, "Verification request limit reached; try again later", 429)
 			return
 		}
-		if allowConfig && financialConfigRoute(r.Method, r.URL.Path) && r.Method != "GET" {
+		if allowAdmin && adminRoute(r.Method, r.URL.Path, allowExecution) && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "Origin not allowed", 403)
+			return
+		}
+		if allowGoogle && r.URL.Path == "/api/auth/google/start" && (!googleLim.allow(time.Now()) || r.URL.RawQuery != "") {
+			http.Error(w, "Google sign-in unavailable; try again later", 429)
+			return
+		}
+		if (allowConfig && financialConfigRoute(r.Method, r.URL.Path) || allowManual && manualRoute(r.Method, r.URL.Path) || allowAdmin && adminRoute(r.Method, r.URL.Path, allowExecution)) && r.Method != "GET" {
 			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 				http.Error(w, "Origin not allowed", 403)
 				return
@@ -312,4 +324,78 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func hostedFlag(raw string) (bool, error) {
+	switch raw {
+	case "", "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, errors.New("Invalid hosted flag")
+	}
+}
+func manualRoute(method, path string) bool {
+	switch path {
+	case "/api/split-executions/manual/status":
+		return method == "GET"
+	case "/api/split-executions/manual/preview", "/api/split-executions/manual/confirm":
+		return method == "POST"
+	}
+	return false
+}
+func googleRoute(method, path string, enabled bool) bool {
+	if method != "GET" {
+		return false
+	}
+	switch path {
+	case "/api/auth/google/status":
+		return true
+	case "/api/auth/google/start", "/api/auth/google/callback":
+		return enabled
+	}
+	return false
+}
+func adminRoute(method, path string, execution bool) bool {
+	switch path {
+	case "/api/admin/login", "/api/admin/logout":
+		return method == "POST"
+	case "/api/admin/me", "/api/admin/overview", "/api/admin/users", "/api/admin/salary-payments", "/api/admin/audit":
+		return method == "GET"
+	case "/api/admin/flutterwave/payins", "/api/admin/flutterwave/payins/preview":
+		return execution && method == "POST"
+	}
+	if method != "GET" {
+		return false
+	}
+	for _, base := range []string{"/api/admin/users/", "/api/admin/salary-payments/", "/api/admin/split-executions/", "/api/admin/flutterwave/payins/"} {
+		if !strings.HasPrefix(path, base) {
+			continue
+		}
+		p := strings.Split(strings.TrimPrefix(path, base), "/")
+		if !recordID.MatchString(p[0]) {
+			return false
+		}
+		switch base {
+		case "/api/admin/users/":
+			if len(p) == 1 {
+				return true
+			}
+			if len(p) != 2 {
+				return false
+			}
+			switch p[1] {
+			case "wallets", "beneficiaries", "split-rules", "transactions", "split-executions":
+				return true
+			}
+		case "/api/admin/salary-payments/":
+			return len(p) == 1
+		case "/api/admin/split-executions/":
+			return len(p) == 2 && p[1] == "allocations"
+		case "/api/admin/flutterwave/payins/":
+			return execution && len(p) == 1
+		}
+	}
+	return false
 }

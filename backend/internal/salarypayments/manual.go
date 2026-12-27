@@ -196,6 +196,9 @@ func RegisterManualRoutes(router chi.Router, pool *pgxpool.Pool, env string, ena
 			return ErrUnsafeEnvironment
 		}
 	}
+	return registerManualHandlers(router, pool, requireAuth, manualOriginOK, manualReviewInTx, manualExecuteInTx)
+}
+func registerManualHandlers(router chi.Router, pool *pgxpool.Pool, requireAuth func(http.Handler) http.Handler, originOK func(*http.Request) bool, review func(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) (ManualReview, uuid.UUID, []splitRule, error), confirm func(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, string) (SplitResult, error)) error {
 	r := router.With(requireAuth)
 	for _, execute := range []bool{false, true} {
 		execute := execute
@@ -215,7 +218,7 @@ func RegisterManualRoutes(router chi.Router, pool *pgxpool.Pool, env string, ena
 				fail(401, "Authentication is required")
 				return
 			}
-			if !manualOriginOK(r) {
+			if !originOK(r) {
 				fail(403, "Cross-origin request rejected")
 				return
 			}
@@ -259,16 +262,20 @@ func RegisterManualRoutes(router chi.Router, pool *pgxpool.Pool, env string, ena
 			defer rollback(tx)
 			var out any
 			if execute {
-				out, e = manualExecuteInTx(r.Context(), tx, u.ID, payment, body.ReviewHash)
+				out, e = confirm(r.Context(), tx, u.ID, payment, body.ReviewHash)
 			} else {
-				out, _, _, e = manualReviewInTx(r.Context(), tx, u.ID, uuid.Nil)
+				out, _, _, e = review(r.Context(), tx, u.ID, uuid.Nil)
 			}
 			if e != nil {
 				switch {
 				case errors.Is(e, kyc.ErrFinancialEligibilityRequired):
 					fail(403, "Complete required financial verification first")
-				case errors.Is(e, ErrNoManualFunds), errors.Is(e, ErrNoManualRules), errors.Is(e, ErrReviewChanged), errors.Is(e, ErrUnavailable), errors.Is(e, ErrSplitFunds):
-					fail(409, e.Error())
+				case errors.Is(e, ErrNoManualFunds), errors.Is(e, ErrNoManualRules), errors.Is(e, ErrReviewChanged), errors.Is(e, ErrUnavailable), errors.Is(e, ErrSplitFunds), errors.Is(e, ErrHostedManualPayoutDisabled), errors.Is(e, pgx.ErrNoRows):
+					if errors.Is(e, pgx.ErrNoRows) {
+						fail(409, "Provisioned salary account or receipt unavailable")
+					} else {
+						fail(409, e.Error())
+					}
 				case errors.Is(e, ErrInvalid):
 					fail(400, "Invalid confirmation")
 				default:

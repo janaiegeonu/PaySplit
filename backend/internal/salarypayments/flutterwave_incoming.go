@@ -110,16 +110,9 @@ func (f *FlutterwaveFlow) processIncoming(ctx context.Context, event uuid.UUID, 
 		if ev.AmountKobo > hostedReceiptMaxKobo {
 			return ErrInvalid
 		}
-		// Serialize the small assessment budget across workers, after the owner lock.
-		if _, e = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(427531601434)`); e != nil {
+		// Same budget as hosted administrator test intents.
+		if e = CheckHostedReceiptBudget(ctx, tx); e != nil {
 			return e
-		}
-		var count int64
-		if e = tx.QueryRow(ctx, `SELECT count(*) FROM salary_payments WHERE provider='flutterwave' AND environment='sandbox' AND payment_origin='provider'`).Scan(&count); e != nil {
-			return e
-		}
-		if count >= hostedReceiptLimit {
-			return ErrUnsafeEnvironment
 		}
 	}
 	if e = f.preparePayoutRules(ctx, tx, user, rules); e != nil {
@@ -133,7 +126,11 @@ func (f *FlutterwaveFlow) processIncoming(ctx context.Context, event uuid.UUID, 
 	if e != nil {
 		return e
 	}
-	_, e = persistSplitProvider(ctx, tx, user, payment, balance, ev.AmountKobo, *ev.SettledKobo, rules, plan, "automatic", "flutterwave_verified_incoming", "", "flutterwave")
+	if f.hostedAssessment && f.HostedManual && len(rules) == 0 {
+		e = markManualAvailable(ctx, tx, user, payment)
+	} else {
+		_, e = persistSplitProvider(ctx, tx, user, payment, balance, ev.AmountKobo, *ev.SettledKobo, rules, plan, "automatic", "flutterwave_verified_incoming", "", "flutterwave")
+	}
 	if e != nil {
 		return e
 	}

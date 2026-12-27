@@ -8,6 +8,7 @@ import (
 	"github.com/janaiegeonu/PaySplit/backend/integrations/brevo"
 	"github.com/janaiegeonu/PaySplit/backend/integrations/bytid"
 	"github.com/janaiegeonu/PaySplit/backend/integrations/paystack"
+	"github.com/janaiegeonu/PaySplit/backend/internal/admin"
 	"github.com/janaiegeonu/PaySplit/backend/internal/auth"
 	"github.com/janaiegeonu/PaySplit/backend/internal/beneficiaries"
 	"github.com/janaiegeonu/PaySplit/backend/internal/emailprefs"
@@ -83,6 +84,23 @@ func main() {
 	router := chi.NewRouter()
 	h := auth.NewHandler(auth.NewService(pool), mailer, auth.CookieConfig{Name: "__Host-paysplit_session", Secure: true})
 	h.RegisterRoutes(router)
+	googleEnabled, e := hostedFlag(os.Getenv("ENABLE_HOSTED_GOOGLE_AUTH"))
+	if e != nil {
+		log.Fatal("Invalid hosted Google flag")
+	}
+	if e = h.RegisterGoogleRoutes(router, auth.GoogleConfig{Enabled: googleEnabled, AppEnv: "hosted_customer", ClientID: os.Getenv("GOOGLE_CLIENT_ID"), ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"), RedirectURL: os.Getenv("GOOGLE_REDIRECT_URL"), HostedOrigin: origin, EmailPermitted: func(email string) bool { return emailPermitted(emails, email) }}); e != nil {
+		log.Fatal("Hosted Google authentication configuration invalid")
+	}
+	adminEnabled, e := hostedFlag(os.Getenv("ENABLE_HOSTED_ADMIN"))
+	if e != nil {
+		log.Fatal("Invalid hosted admin flag")
+	}
+	adminEmail := os.Getenv("HOSTED_ADMIN_EMAIL")
+	if adminEnabled {
+		if e = admin.RegisterHostedRoutes(router, pool, "hosted_customer", adminEmail); e != nil {
+			log.Fatal("Hosted admin configuration invalid")
+		}
+	}
 	if e = h.RegisterHostedRecoveryRoutes(router, "hosted_customer", origin, func(email string) bool { return emailPermitted(emails, email) }, mailer); e != nil {
 		log.Fatal("Hosted recovery routes unavailable")
 	}
@@ -152,6 +170,14 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
+	manualEnabled, e := hostedFlag(os.Getenv("ENABLE_HOSTED_MANUAL_SPLIT"))
+	if e != nil || (manualEnabled && !executionEnabled) {
+		log.Fatal("Hosted manual split requires hosted execution")
+	}
+	adminPayins, e := hostedFlag(os.Getenv("ENABLE_HOSTED_ADMIN_PAYIN"))
+	if e != nil || (adminPayins && (!adminEnabled || !executionEnabled)) {
+		log.Fatal("Hosted admin pay-ins require hosted admin and execution")
+	}
 	workerCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	recipients, since, err := txmail.HostedDeliveryConfig(os.Getenv("ENABLE_HOSTED_TRANSACTIONAL_EMAIL"), os.Getenv("HOSTED_TRANSACTIONAL_EMAIL_RECIPIENTS"), os.Getenv("HOSTED_TRANSACTIONAL_EMAIL_SINCE"), time.Now())
@@ -205,6 +231,17 @@ func main() {
 			if err != nil {
 				log.Fatal("Hosted Flutterwave execution configuration refused")
 			}
+			flow.HostedManual = manualEnabled
+			if manualEnabled {
+				if err = flow.RegisterHostedManualRoutes(router, "hosted_customer", origin, requireApproved); err != nil {
+					log.Fatal("Hosted manual split unavailable")
+				}
+			}
+			if adminEnabled {
+				if err = admin.RegisterHostedFlutterwaveRoutes(router, flow, "hosted_customer", adminEmail, adminPayins); err != nil {
+					log.Fatal("Hosted administrator pay-in configuration unavailable")
+				}
+			}
 			router.Post("/webhooks/flutterwave", flow.Webhook)
 			go flow.Run(workerCtx)
 		}
@@ -214,8 +251,8 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
-	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails, kycEnabled, configEnabled, executionEnabled), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 75 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
-	log.Printf("PaySplit hosted customer API: open registration=%t; sandbox KYC=%t; no live money or admin routes", emails["*"], kycEnabled)
+	srv := &http.Server{Addr: "0.0.0.0:" + port, Handler: gate(router, hostedHandler(check), map[string]bool{origin: true}, emails, kycEnabled, configEnabled, executionEnabled, manualEnabled, adminEnabled, googleEnabled), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 75 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
+	log.Printf("Hosted customer API: open registration=%t; sandbox KYC=%t; manual=%t; admin=%t; admin test pay-ins=%t; Google=%t; no live money", emails["*"], kycEnabled, manualEnabled, adminEnabled, adminPayins, googleEnabled)
 	go func() {
 		<-workerCtx.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

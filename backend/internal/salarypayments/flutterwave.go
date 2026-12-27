@@ -30,6 +30,7 @@ type FlutterwaveFlow struct {
 	PayoutEnc        *security.Encryptor
 	PayoutCap        int64
 	hostedAssessment bool
+	HostedManual     bool
 }
 
 func NewFlutterwaveFlow(pool *pgxpool.Pool, c *flutterwavesandbox.Client, enc *security.Encryptor, secret, env string) (*FlutterwaveFlow, error) {
@@ -176,7 +177,7 @@ func (f *FlutterwaveFlow) processBatch(ctx context.Context) {
 			} else {
 				continue
 			}
-		} else if e == nil && !f.hostedAssessment {
+		} else if e == nil {
 			var run uuid.UUID
 			run, e = uuid.Parse(runID)
 			if e == nil {
@@ -253,6 +254,18 @@ func (f *FlutterwaveFlow) process(ctx context.Context, run uuid.UUID, chargeID i
 	if e != nil {
 		return e
 	}
+	if f.hostedAssessment {
+		if amount > hostedReceiptMaxKobo {
+			return ErrInvalid
+		}
+		if f.PayoutEnc == nil {
+			for _, rule := range rules {
+				if rule.DestinationType == "beneficiary" {
+					return ErrUnsafeEnvironment
+				}
+			}
+		}
+	}
 	if e = f.preparePayoutRules(ctx, tx, user, rules); e != nil {
 		return e
 	}
@@ -264,15 +277,23 @@ func (f *FlutterwaveFlow) process(ctx context.Context, run uuid.UUID, chargeID i
 	if e != nil {
 		return e
 	}
-	result, e := persistSplitProvider(ctx, tx, user, payment, balance, amount, *ev.SettledKobo, rules, plan, "automatic", "flutterwave_verified_webhook", "", "flutterwave")
-	if e != nil {
-		return e
+	var execution any
+	if f.hostedAssessment && f.HostedManual && len(rules) == 0 {
+		if e = markManualAvailable(ctx, tx, user, payment); e != nil {
+			return e
+		}
+	} else {
+		result, err := persistSplitProvider(ctx, tx, user, payment, balance, amount, *ev.SettledKobo, rules, plan, "automatic", "flutterwave_verified_webhook", "", "flutterwave")
+		if err != nil {
+			return err
+		}
+		execution = result.ID
 	}
 	_, e = tx.Exec(ctx, `UPDATE provider_events SET processing_status='processed',processed_at=NOW() WHERE id=$1`, event)
 	if e != nil {
 		return e
 	}
-	_, e = tx.Exec(ctx, `UPDATE flutterwave_payin_runs SET state='processed',salary_payment_id=$2,split_execution_id=$3::text::uuid WHERE id=$1`, run, payment, result.ID)
+	_, e = tx.Exec(ctx, `UPDATE flutterwave_payin_runs SET state='processed',salary_payment_id=$2,split_execution_id=$3::text::uuid WHERE id=$1`, run, payment, execution)
 	if e != nil {
 		return e
 	}

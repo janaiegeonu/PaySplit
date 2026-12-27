@@ -21,19 +21,24 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 )
 
 const googleLocalRedirect = "http://localhost:5173/api/auth/google/callback"
 const googleFlowCookie = "paysplit_google_flow"
 
-// GoogleConfig is deliberately local-only in this assessment iteration.
-// Do not expose the local HTTP flow through a reverse proxy.
+// Hosted OAuth is restricted to the dedicated assessment database and a fixed HTTPS origin.
 type GoogleConfig struct {
 	Enabled                                     bool
 	ClientID, ClientSecret, RedirectURL, AppEnv string
+	HostedOrigin                                string
+	EmailPermitted                              func(string) bool
 }
 
-type googleFlow struct{ State, Nonce, Verifier string }
+type googleFlow struct {
+	State, Nonce, Verifier string
+	Expires                int64
+}
 type googleClaims struct {
 	Email           string `json:"email"`
 	Verified        bool   `json:"email_verified"`
@@ -63,6 +68,10 @@ func googleClaimsAllowed(c googleClaims) bool {
 	// need a separate proof of mailbox ownership, not yet implemented.
 	return strings.HasSuffix(e, "@gmail.com") || strings.TrimSpace(c.HostedDomain) != ""
 }
+func googleHostedOrigin(raw string) bool {
+	u, e := url.Parse(raw)
+	return e == nil && u.Scheme == "https" && u.User == nil && u.Hostname() != "" && strings.Contains(u.Hostname(), ".") && u.Port() == "" && u.Path == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.Opaque == "" && u.Host == strings.ToLower(u.Host) && raw == u.String()
+}
 func googleNameValid(s string) bool {
 	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= 80
 }
@@ -80,11 +89,18 @@ func (h *Handler) RegisterGoogleRoutes(router chi.Router, c GoogleConfig) error 
 	if h == nil || h.service == nil || h.service.pool == nil {
 		return errors.New("Google authentication database unavailable")
 	}
-	if c.AppEnv != "development" && c.AppEnv != "local" && c.AppEnv != "test" {
-		return errors.New("Google OAuth is local-only in this release")
+	hosted := c.AppEnv == "hosted_customer"
+	if !strings.HasSuffix(c.ClientID, ".apps.googleusercontent.com") || strings.TrimSpace(c.ClientSecret) == "" || h.cookie.Domain != "" {
+		return errors.New("Google OAuth credentials or cookie policy invalid")
 	}
-	if c.RedirectURL != googleLocalRedirect || !strings.HasSuffix(c.ClientID, ".apps.googleusercontent.com") || strings.TrimSpace(c.ClientSecret) == "" || h.cookie.Secure || h.cookie.Domain != "" {
-		return errors.New("Google OAuth requires localhost:5173 redirect, valid credentials and local host-only HTTP cookies")
+	cookieName, cookiePath := googleFlowCookie, "/api/auth/google/callback"
+	if hosted {
+		if !hostedassessment.Allowed(h.service.pool, c.AppEnv) || !googleHostedOrigin(c.HostedOrigin) || c.RedirectURL != c.HostedOrigin+"/api/auth/google/callback" || !h.cookie.Secure || h.cookie.Name != "__Host-paysplit_session" || c.EmailPermitted == nil {
+			return errors.New("Hosted Google OAuth configuration invalid")
+		}
+		cookieName, cookiePath = "__Host-paysplit_google_flow", "/"
+	} else if (c.AppEnv != "development" && c.AppEnv != "local" && c.AppEnv != "test") || c.RedirectURL != googleLocalRedirect || h.cookie.Secure {
+		return errors.New("Google OAuth requires the local redirect and local cookie policy")
 	}
 	httpClient := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	keyset := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), httpClient), "https://www.googleapis.com/oauth2/v3/certs")
@@ -97,7 +113,7 @@ func (h *Handler) RegisterGoogleRoutes(router chi.Router, c GoogleConfig) error 
 		http.Redirect(w, r, "/auth.html?mode=login&google_error=1", http.StatusSeeOther)
 	}
 	cookie := func(value string, age int) *http.Cookie {
-		return &http.Cookie{Name: googleFlowCookie, Value: value, Path: "/api/auth/google/callback", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: age, Secure: false}
+		return &http.Cookie{Name: cookieName, Value: value, Path: cookiePath, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: age, Secure: hosted}
 	}
 	router.Get("/api/auth/google/start", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -117,7 +133,7 @@ func (h *Handler) RegisterGoogleRoutes(router chi.Router, c GoogleConfig) error 
 			fail(w, r)
 			return
 		}
-		f := googleFlow{state, nonce, pkce}
+		f := googleFlow{State: state, Nonce: nonce, Verifier: pkce, Expires: time.Now().Add(10 * time.Minute).Unix()}
 		raw, _ := json.Marshal(f)
 		http.SetCookie(w, cookie(base64.RawURLEncoding.EncodeToString(raw), 600))
 		hash := sha256.Sum256([]byte(pkce))
@@ -128,7 +144,7 @@ func (h *Handler) RegisterGoogleRoutes(router chi.Router, c GoogleConfig) error 
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.SetCookie(w, cookie("", -1))
-		ck, e := r.Cookie(googleFlowCookie)
+		ck, e := r.Cookie(cookieName)
 		if e != nil || r.URL.Query().Get("error") != "" {
 			fail(w, r)
 			return
@@ -140,7 +156,7 @@ func (h *Handler) RegisterGoogleRoutes(router chi.Router, c GoogleConfig) error 
 		}
 		var f googleFlow
 		q := r.URL.Query()
-		if json.Unmarshal(raw, &f) != nil || !googleEqual(f.State, q.Get("state")) || len(q["state"]) != 1 || len(q["code"]) != 1 || q.Get("code") == "" || f.Nonce == "" || f.Verifier == "" {
+		if json.Unmarshal(raw, &f) != nil || !googleEqual(f.State, q.Get("state")) || len(q["state"]) != 1 || len(q["code"]) != 1 || q.Get("code") == "" || f.Nonce == "" || f.Verifier == "" || f.Expires < time.Now().Unix() || f.Expires > time.Now().Add(10*time.Minute).Unix() {
 			fail(w, r)
 			return
 		}
@@ -176,12 +192,20 @@ func (h *Handler) RegisterGoogleRoutes(router chi.Router, c GoogleConfig) error 
 			fail(w, r)
 			return
 		}
+		if hosted && !c.EmailPermitted(strings.ToLower(strings.TrimSpace(claims.Email))) {
+			fail(w, r)
+			return
+		}
 		sessionToken, expires, e := h.googleSession(ctx, token.Subject, claims)
 		if e != nil {
 			fail(w, r)
 			return
 		}
 		h.setSessionCookie(w, sessionToken, expires)
+		if hosted {
+			http.Redirect(w, r, "/dashboard.html", http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, "/auth.html?mode=login", http.StatusSeeOther)
 	})
 	return nil

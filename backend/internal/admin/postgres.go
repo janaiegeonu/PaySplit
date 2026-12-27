@@ -10,13 +10,15 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 	"github.com/janaiegeonu/PaySplit/backend/internal/salarypayments"
 	"golang.org/x/crypto/bcrypt"
 )
 
 type postgresStore struct {
-	pool  *pgxpool.Pool
-	dummy []byte
+	pool        *pgxpool.Pool
+	dummy       []byte
+	hostedEmail string
 }
 
 func allowed(pool *pgxpool.Pool, env string) bool {
@@ -40,7 +42,7 @@ func rollback(tx pgx.Tx) {
 	_ = tx.Rollback(ctx)
 }
 func audit(ctx context.Context, tx pgx.Tx, adminID, action, resource, target string) error {
-	_, e := tx.Exec(ctx, `INSERT INTO audit_logs(actor_type,actor_id,action,entity_type,entity_id,metadata) VALUES('admin',NULLIF($1::text,'')::uuid,$2,$3,NULLIF($4::text,'')::uuid,jsonb_build_object('scope','local_admin_observer'))`, adminID, action, resource, target)
+	_, e := tx.Exec(ctx, `INSERT INTO audit_logs(actor_type,actor_id,action,entity_type,entity_id,metadata) VALUES('admin',NULLIF($1::text,'')::uuid,$2,$3,NULLIF($4::text,'')::uuid,jsonb_build_object('scope',CASE WHEN current_database()='paysplit_assessment' THEN 'hosted_admin_observer' ELSE 'local_admin_observer' END))`, adminID, action, resource, target)
 	return e
 }
 func (s postgresStore) Login(ctx context.Context, email, password, tokenHash string) (Identity, time.Time, error) {
@@ -60,8 +62,17 @@ func (s postgresStore) Login(ctx context.Context, email, password, tokenHash str
 	if errors.Is(e, pgx.ErrNoRows) {
 		hash = s.dummy
 	}
+	if s.hostedEmail != "" && a.ID != "" && a.Email == s.hostedEmail {
+		var failures int64
+		if e = tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE actor_type='admin' AND actor_id=$1::text::uuid AND action='admin_login_denied' AND created_at>clock_timestamp()-interval '15 minutes'`, a.ID).Scan(&failures); e != nil {
+			return a, expires, e
+		}
+		if failures >= 5 {
+			return Identity{}, expires, ErrUnauthorized
+		}
+	}
 	match := bcrypt.CompareHashAndPassword(hash, []byte(password)) == nil
-	if !match || a.ID == "" || status != "active" || a.Role != "observer" {
+	if !match || a.ID == "" || status != "active" || a.Role != "observer" || (s.hostedEmail != "" && (a.Email != s.hostedEmail || len(password) < 16)) {
 		if e = audit(ctx, tx, a.ID, "admin_login_denied", "admin_account", a.ID); e != nil {
 			return a, expires, e
 		}
@@ -109,6 +120,9 @@ func (s postgresStore) Logout(ctx context.Context, tokenHash string) error {
 	}
 	defer rollback(tx)
 	a, e := authenticate(ctx, tx, tokenHash)
+	if e == nil && s.hostedEmail != "" && a.Email != s.hostedEmail {
+		e = ErrUnauthorized
+	}
 	if e != nil {
 		return e
 	}
@@ -127,6 +141,9 @@ func (s postgresStore) Read(ctx context.Context, tokenHash string, q Query) (any
 	}
 	defer rollback(tx)
 	a, e := authenticate(ctx, tx, tokenHash)
+	if e == nil && s.hostedEmail != "" && a.Email != s.hostedEmail {
+		e = ErrUnauthorized
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -146,8 +163,20 @@ func (s postgresStore) Read(ctx context.Context, tokenHash string, q Query) (any
 // CreateAccount is for the explicit local operator command only. No public
 // route can create or promote an administrator. Never replace an existing hash.
 func CreateAccount(ctx context.Context, pool *pgxpool.Pool, env, email, first, last, password string) (Identity, error) {
+	if !allowed(pool, env) {
+		return Identity{}, ErrInvalid
+	}
+	return createAccount(ctx, pool, env, email, first, last, password, false)
+}
+func CreateHostedAccount(ctx context.Context, pool *pgxpool.Pool, env, email, first, last, password string, payins bool) (Identity, error) {
+	if !hostedassessment.Allowed(pool, env) || len(password) < 16 {
+		return Identity{}, ErrInvalid
+	}
+	return createAccount(ctx, pool, env, email, first, last, password, payins)
+}
+func createAccount(ctx context.Context, pool *pgxpool.Pool, env, email, first, last, password string, payins bool) (Identity, error) {
 	var a Identity
-	if !allowed(pool, env) || !ValidEmail(email) || !ValidName(first) || !ValidName(last) || !ValidPassword(password) {
+	if !ValidEmail(email) || !ValidName(first) || !ValidName(last) || !ValidPassword(password) {
 		return a, ErrInvalid
 	}
 	hash, e := bcrypt.GenerateFromPassword([]byte(password), 12)
@@ -163,14 +192,14 @@ func CreateAccount(ctx context.Context, pool *pgxpool.Pool, env, email, first, l
 	if e = tx.QueryRow(ctx, `SELECT current_database()`).Scan(&db); e != nil {
 		return a, e
 	}
-	if db != "paysplit_dev" && db != "paysplit_test" {
+	if (env == "hosted_customer" && db != "paysplit_assessment") || (env != "hosted_customer" && db != "paysplit_dev" && db != "paysplit_test") {
 		return a, ErrInvalid
 	}
-	e = tx.QueryRow(ctx, `INSERT INTO admin_accounts(email,first_name,last_name,password_hash) VALUES($1,$2,$3,$4) RETURNING id::text,email,first_name,last_name,role`, email, first, last, string(hash)).Scan(&a.ID, &a.Email, &a.FirstName, &a.LastName, &a.Role)
+	e = tx.QueryRow(ctx, `INSERT INTO admin_accounts(email,first_name,last_name,password_hash,can_initiate_payins) VALUES($1,$2,$3,$4,$5) RETURNING id::text,email,first_name,last_name,role`, email, first, last, string(hash), payins).Scan(&a.ID, &a.Email, &a.FirstName, &a.LastName, &a.Role)
 	if e != nil {
 		return a, e
 	}
-	if _, e = tx.Exec(ctx, `INSERT INTO audit_logs(actor_type,action,entity_type,entity_id,metadata) VALUES('system','local_admin_created','admin_account',$1::text::uuid,jsonb_build_object('databaseRole',current_user))`, a.ID); e != nil {
+	if _, e = tx.Exec(ctx, `INSERT INTO audit_logs(actor_type,action,entity_type,entity_id,metadata) VALUES('system',CASE WHEN current_database()='paysplit_assessment' THEN 'hosted_admin_created' ELSE 'local_admin_created' END,'admin_account',$1::text::uuid,jsonb_build_object('databaseRole',current_user,'canInitiatePayins',$2::boolean))`, a.ID, payins); e != nil {
 		return a, e
 	}
 	return a, tx.Commit(ctx)
@@ -180,12 +209,23 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, env string) error {
 	if router == nil || !allowed(pool, env) {
 		return errors.New("admin routes require local development database")
 	}
+	return registerObserverRoutes(router.With(localOnly), pool, "")
+}
+
+// Hosted observer registration is separate from local routes. The outer gate
+// enforces the fixed browser Origin; every observer operation checks the token.
+func RegisterHostedRoutes(router chi.Router, pool *pgxpool.Pool, env, email string) error {
+	if router == nil || !hostedassessment.Allowed(pool, env) || !ValidEmail(email) {
+		return ErrInvalid
+	}
+	return registerObserverRoutes(router, pool, email)
+}
+func registerObserverRoutes(router chi.Router, pool *pgxpool.Pool, hostedEmail string) error {
 	dummy, e := bcrypt.GenerateFromPassword([]byte("unused-dummy-admin-password"), 12)
 	if e != nil {
 		return e
 	}
-	h := NewHandler(postgresStore{pool, dummy})
-	router = router.With(localOnly)
+	h := NewHandler(postgresStore{pool: pool, dummy: dummy, hostedEmail: hostedEmail})
 	router.Post("/api/admin/login", h.Login)
 	router.Post("/api/admin/logout", h.Logout)
 	for _, resource := range []string{"me", "overview", "users", "salary-payments", "audit"} {

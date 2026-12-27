@@ -12,7 +12,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/janaiegeonu/PaySplit/backend/internal/platform/hostedassessment"
 	"github.com/janaiegeonu/PaySplit/backend/internal/salarypayments"
+	"strings"
 )
 
 func flwPreview(f *salarypayments.FlutterwaveFlow, ctx context.Context, tx pgx.Tx, a Identity, in PayinInput) (payinPreview, salarypayments.FlutterwaveAccount, error) {
@@ -41,7 +43,15 @@ func RegisterFlutterwaveRoutes(router chi.Router, f *salarypayments.FlutterwaveF
 	if f == nil || router == nil || !allowed(f.Pool, env) {
 		return ErrInvalid
 	}
-	r := router.With(localOnly, workspaceDirect)
+	return registerFlutterwaveRoutes(router.With(localOnly, workspaceDirect), f, enabled, "")
+}
+func RegisterHostedFlutterwaveRoutes(router chi.Router, f *salarypayments.FlutterwaveFlow, env, email string, enabled bool) error {
+	if f == nil || router == nil || !hostedassessment.Allowed(f.Pool, env) || !ValidEmail(email) {
+		return ErrInvalid
+	}
+	return registerFlutterwaveRoutes(router, f, enabled, email)
+}
+func registerFlutterwaveRoutes(r chi.Router, f *salarypayments.FlutterwaveFlow, enabled bool, hostedEmail string) error {
 	submit := func(execute bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			token, ok := tokenFrom(r)
@@ -62,8 +72,15 @@ func RegisterFlutterwaveRoutes(router chi.Router, f *salarypayments.FlutterwaveF
 			}
 			defer rollback(tx)
 			a, e := payinActor(ctx, tx, token, enabled)
+			if e == nil && hostedEmail != "" && a.Email != hostedEmail {
+				e = ErrUnauthorized
+			}
 			if e != nil {
 				payinError(w, e)
+				return
+			}
+			if hostedEmail != "" && in.AmountKobo > 50000000 {
+				payinError(w, ErrInvalid)
 				return
 			}
 			var existing uuid.UUID
@@ -92,6 +109,10 @@ func RegisterFlutterwaveRoutes(router chi.Router, f *salarypayments.FlutterwaveF
 				payinError(w, e)
 				return
 			}
+			if hostedEmail != "" && !strings.HasPrefix(account.Reference, "MockFLWRef-") {
+				payinError(w, ErrPayinUnavailable)
+				return
+			}
 			var open bool
 			e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM flutterwave_payin_runs WHERE salary_account_id=$1 AND state<>'processed')`, account.ID).Scan(&open)
 			if e != nil {
@@ -116,6 +137,12 @@ func RegisterFlutterwaveRoutes(router chi.Router, f *salarypayments.FlutterwaveF
 			if v.ReviewHash != in.ReviewHash {
 				payinError(w, ErrPayinConflict)
 				return
+			}
+			if hostedEmail != "" {
+				if e = salarypayments.CheckHostedReceiptBudget(ctx, tx); e != nil {
+					fail(w, 409, "Hosted sandbox receipt budget exhausted or unavailable")
+					return
+				}
 			}
 			var run uuid.UUID
 			e = tx.QueryRow(ctx, `INSERT INTO flutterwave_payin_runs(admin_id,user_id,salary_account_id,request_id,amount_kobo,review_hash,state) VALUES($1::text::uuid,$2::text::uuid,$3,$4::text::uuid,$5,$6,'requesting') RETURNING id`, a.ID, in.UserID, account.ID, in.RequestID, in.AmountKobo, in.ReviewHash).Scan(&run)
@@ -168,6 +195,14 @@ func RegisterFlutterwaveRoutes(router chi.Router, f *salarypayments.FlutterwaveF
 		}
 		defer rollback(tx)
 		a, e := authenticate(ctx, tx, token)
+		if e == nil && hostedEmail != "" && a.Email != hostedEmail {
+			e = ErrUnauthorized
+		}
+		if e != nil {
+			handleError(w, e)
+			return
+		}
+		permitted, e := payinPermission(ctx, tx, a)
 		if e != nil {
 			handleError(w, e)
 			return
@@ -200,7 +235,7 @@ func RegisterFlutterwaveRoutes(router chi.Router, f *salarypayments.FlutterwaveF
 			handleError(w, e)
 			return
 		}
-		reply(w, 200, map[string]any{"items": items, "simulated": true, "enabled": enabled})
+		reply(w, 200, map[string]any{"items": items, "simulated": true, "enabled": enabled && permitted})
 	})
 	return nil
 }

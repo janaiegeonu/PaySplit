@@ -103,7 +103,7 @@ func parsePayin(w http.ResponseWriter, r *http.Request, execute bool) (PayinInpu
 func payinError(w http.ResponseWriter, e error) {
 	switch {
 	case errors.Is(e, ErrPayinDisabled):
-		fail(w, 403, "Local administrative pay-ins are disabled")
+		fail(w, 403, "Sandbox administrative pay-ins are disabled")
 	case errors.Is(e, ErrPayinForbidden):
 		fail(w, 403, "Admin pay-in permission required")
 	case errors.Is(e, ErrPayinIneligible):
