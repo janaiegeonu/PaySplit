@@ -1,0 +1,24 @@
+const assert=require('node:assert/strict');const path=require('node:path');
+const dir=process.argv[2];if(!dir)throw Error('Pass compiled helper directory');
+const {naturalClips,clipLine,naturalClipURL}=require(path.join(dir,'natural-clips.js'));
+const v=require(path.join(dir,'voice.js'));const {VoicePlayer}=require(path.join(dir,'voice-player.js'));
+const base=v.normalizeVoice(null);assert.equal(base.engine,'natural');assert.equal(v.normalizeVoice({enabled:true,voiceURI:'old'}).engine,'natural');assert.equal(v.normalizeVoice({engine:'device'}).engine,'device');
+const page='https://paysplit.example/app/dashboard.html#/settings';
+assert.equal(naturalClipURL('welcome',page),'https://paysplit.example/app/voice/natural-v1/welcome.wav?v=pcm16');
+for(const id of ['../secret','https://bad.example/audio','constructor','__proto__',null,undefined])assert.equal(naturalClipURL(id,page),null);
+const fake=(kind,financialStatus)=>({kind,financialStatus,amountKobo:30000000,readAt:null,simulated:true,title:'PRIVATE NAME',message:'12345678901'});
+const salary=fake('salary_received','confirmed'),failed=fake('split_completed','failed'),partial=fake('split_completed','partially_completed'),success=fake('split_completed','successful'),skipped=fake('allocation_alert','skipped_insufficient_funds');
+assert.equal(v.summary(salary,base,false).clip,'salary');assert.equal(v.summary(failed,base,false).clip,'split_failed');assert.equal(v.summary(partial,base,false).clip,'split_partial');assert.equal(v.summary(success,base,false).clip,'split_success');assert.equal(v.summary(skipped,base,false).clip,'allocation_skipped');
+const detail=v.summary(salary,{...base,mode:'detailed'},false);assert.match(detail.text,/300,000/);assert(!naturalClips[detail.clip].text.includes('300,000'));assert(!v.summary(salary,{...base,mode:'detailed'},true).text.includes('300,000'));
+for(const [events,id] of [[[salary,failed],'batch_salary_problem'],[[salary,success],'batch_salary_split'],[[salary,salary],'batch_salary'],[[failed,skipped],'batch_problem'],[[success,success],'batch_split']])assert.equal(v.summarizeBatch(events,base,false).clip,id);
+for(const clip of Object.values(naturalClips))assert(!/PRIVATE NAME|12345678901|300,000/.test(clip.text));
+let states=[],instances=[];global.window={location:{href:page},speechSynthesis:{getVoices:()=>{throw Error('natural path must not query device voices')}}};
+global.Audio=class {constructor(url){this.src=url;instances.push(this)} play(){return Promise.resolve()} pause(){this.paused=true} removeAttribute(n){if(n==='src')this.src=''} load(){} };
+(async()=>{
+ const player=new VoicePlayer(s=>states.push(s));let done=player.play(clipLine('welcome'),base,false),a=instances.at(-1);assert.match(a.src,/welcome\.wav\?v=pcm16$/);assert.equal(a.volume,base.volume);assert.equal(a.playbackRate,base.rate);assert.equal(a.preservesPitch,true);assert.equal(states.at(-1).phase,'caption');a.onplaying();assert.equal(states.at(-1).phase,'speaking');a.onended();await done;assert.equal(states.at(-1).phase,'idle');assert(a.paused);
+ done=player.play(detail,base,false);a=instances.at(-1);assert.match(a.src,/salary\.wav\?v=pcm16$/);assert(!a.src.includes('300'));a.onplaying();assert.match(states.at(-1).text,/300,000/);let old=a.onended;player.stop();await done;assert.equal(a.onplaying,null);assert(a.paused);assert.equal(states.at(-1).phase,'idle');
+ done=player.play(clipLine('split_failed'),base,false);a=instances.at(-1);old();assert.equal(states.at(-1).phase,'caption');a.onerror();assert.match(states.at(-1).error,/missing/);player.stop();await done;
+ const n=instances.length;done=player.play(clipLine('welcome'),{...base,volume:0},false);assert.equal(instances.length,n);player.stop();await done;
+ global.Audio=class extends global.Audio{play(){return Promise.reject(new DOMException('blocked','NotAllowedError'))}};done=player.play(clipLine('welcome'),base,false);await Promise.resolve();await Promise.resolve();assert.match(states.at(-1).error,/blocked/);player.stop();await done;player.dispose();
+ console.log('PASS: natural default, fixed same-origin clips, correct outcomes, detailed caption privacy, playback state, cancellation, missing audio, mute and autoplay rejection.');
+})().catch(e=>{console.error(e);process.exitCode=1});

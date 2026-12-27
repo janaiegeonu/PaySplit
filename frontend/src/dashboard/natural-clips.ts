@@ -30,7 +30,7 @@ export type NaturalClip = keyof typeof naturalClips
 export function clipLine(id:NaturalClip){return {...naturalClips[id],clip:id}}
 export function naturalClipURL(id:unknown, page:string):string|null {
   if(typeof id!=='string'||!Object.prototype.hasOwnProperty.call(naturalClips,id))return null
-  const url=new URL(`voice/natural-v1/${id}.wav`,page)
+  const url=new URL(`voice/natural-v1/${id}.wav?v=pcm16`,page)
   if(!['http:','https:'].includes(url.protocol)||url.origin!==new URL(page).origin)return null
   return url.href
 }

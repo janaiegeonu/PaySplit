@@ -1,0 +1,30 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');const path=require('node:path');const vm=require('node:vm');
+const root=process.argv[2];if(!root)throw Error('Pass compiled helper directory');
+const {normalizeVoice}=require(path.join(root,'voice.js'));
+const {clipLine}=require(path.join(root,'natural-clips.js'));
+const {personalize,storeNameAudio,nameAudio,personalKey,greetingText}=require(path.join(root,'personal-voice.js'));
+const {VoicePlayer}=require(path.join(root,'voice-player.js'));
+const saved=new Map();global.localStorage={getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)};
+const b=Buffer.alloc(48);b.write('RIFF',0);b.write('WAVE',8);const wav='data:audio/wav;base64,'+b.toString('base64');
+const p=normalizeVoice({enabled:true,personalize:true});const original=clipLine('salary');
+assert.equal(greetingText('Janai'),'Hello, Janai!');assert.equal(greetingText('A-123'),'');
+assert.deepEqual(personalize(original,p,false,'account1','Janai'),original);
+saved.set('paysplit.voice.name.v1.account1',JSON.stringify({name:'Janai',audio:wav}));assert.equal(nameAudio('account1','Janai'),undefined);
+storeNameAudio('account1','Janai',wav);assert(saved.has(personalKey('account1')));
+const line=personalize(original,p,false,'account1','Janai');assert.equal(line.text,`Hello, Janai! ${original.text}`);assert.equal(line.nameAudio,wav);
+assert.deepEqual(personalize(original,p,false,'account2','Janai'),original);assert.deepEqual(personalize(original,p,false,'account1','Adaeze'),original);assert.deepEqual(personalize(original,p,true,'account1','Janai'),original);assert.deepEqual(personalize(original,{...p,mode:'brief'},false,'account1','Janai'),original);assert.deepEqual(personalize(original,{...p,personalize:false},false,'account1','Janai'),original);
+const welcome=personalize(clipLine('welcome'),p,false,'account1','Janai');assert.equal(welcome.text,'Hello, Janai!');assert(welcome.nameAudioOnly);
+assert.equal(personalize(original,{...p,engine:'device'},false,'account1','Janai').text,line.text);
+let media;const states=[];global.window={location:{href:'http://localhost:5173/dashboard.html'}};
+global.Audio=class{constructor(src){this.src=src;media=this}play(){return Promise.resolve()}pause(){}removeAttribute(){this.src=''}load(){}};
+(async()=>{
+ const player=new VoicePlayer(s=>states.push(s));let done=player.play(line,p,false);assert.equal(media.src,wav);media.onplaying();media.onended();assert.match(media.src,/salary\.wav\?v=pcm16$/);media.onplaying();media.onended();await done;
+ done=player.play(welcome,p,false);media.onplaying();media.onended();await done;assert.equal(media.src,'');
+ done=player.play(line,p,false);media.onerror();assert.equal(await done,false);assert.equal(states.at(-1).phase,'error');assert.equal(states.at(-1).text,line.text);
+ done=player.play(welcome,p,false);media.onerror();assert.equal(await done,false);assert.equal(states.at(-1).phase,'error');assert.equal(states.at(-1).text,welcome.text);
+ done=player.play(line,p,false);const late=media.onended;player.stop();await done;late();assert.equal(media.src,'');player.dispose();
+ // Worker contract: substitute mocked Kokoro, execute the actual worker handler.
+ const workerPath=path.resolve(__dirname,'../src/dashboard/name-voice.worker.js');const source=fs.readFileSync(workerPath,'utf8').replace("import { KokoroTTS } from 'kokoro-js';",'');const calls=[],messages=[];const context={self:{postMessage:m=>messages.push(m)},KokoroTTS:{from_pretrained:async(id,options)=>{calls.push([id,options]);return {generate:async(text,opt)=>{calls.push([text,opt]);return {toBlob:()=>new Blob([b],{type:'audio/wav'})}}}}}};vm.runInNewContext(source,context);await context.self.onmessage({data:{name:'Janai'}});assert.equal(calls[0][1].device,'wasm');assert.equal(calls[1][0],'Hello, Janai!');assert.equal(calls[1][1].voice,'af_heart');assert.equal(messages.at(-1).type,'ready');await context.self.onmessage({data:{name:'123456'}});assert.equal(messages.at(-1).type,'error');assert.equal(calls.length,2);
+ console.log('PASS: automatic greeting text, old-upload exclusion, per-account cache, privacy, preview, greeting/main sequencing, explicit greeting failure, cancellation and mocked worker contract.');
+})().catch(e=>{console.error(e);process.exitCode=1});
