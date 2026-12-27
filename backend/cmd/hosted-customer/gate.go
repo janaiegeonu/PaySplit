@@ -222,7 +222,7 @@ func gate(next http.Handler, health http.Handler, origins map[string]bool, email
 				return
 			}
 			mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if err != nil || mt != "application/json" {
+			if r.Header.Get("Content-Type") != "" && (err != nil || (mt != "application/json" && mt != "text/plain")) {
 				log.Print("Flutterwave webhook gate rejected: content_type")
 				http.Error(w, "JSON required", 415)
 				return

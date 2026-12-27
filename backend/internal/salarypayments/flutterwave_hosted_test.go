@@ -12,7 +12,7 @@ func TestHostedWebhookRejectsBeforeStorage(t *testing.T) {
 		method, body, secret string
 		want                 int
 	}{
-		{"GET", "", "", 405}, {"POST", `{"event":"charge.completed","data":{"id":1}}`, "", 401}, {"POST", `{"event":"charge.completed","data":{"id":1}}`, strings.Repeat("b", 32), 401}, {"POST", "not json", strings.Repeat("a", 32), 400}, {"POST", `{"event":"charge.completed","data":{"id":0}}`, strings.Repeat("a", 32), 400}, {"POST", `{"event":"unrelated","data":{"id":1}}`, strings.Repeat("a", 32), 200},
+		{"GET", "", "", 405}, {"POST", `{"event":"charge.completed","data":{"id":1}}`, "", 401}, {"POST", `{"event":"charge.completed","data":{"id":1}}`, strings.Repeat("b", 32), 401}, {"POST", "not json", strings.Repeat("a", 32), 400}, {"POST", `{"event":"charge.completed","data":{"id":0}}`, strings.Repeat("a", 32), 400}, {"POST", `{"event":"unrelated","data":{"id":1}}`, strings.Repeat("a", 32), 200}, {"POST", `{"event":"unrelated","data":{"id":"123"}}`, strings.Repeat("a", 32), 200}, {"POST", `{"event":"charge.completed","data":{"id":"bad"}}`, strings.Repeat("a", 32), 400},
 	} {
 		r := httptest.NewRequest(v.method, "/webhooks/flutterwave", strings.NewReader(v.body))
 		if v.secret != "" {

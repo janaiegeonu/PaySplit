@@ -157,6 +157,10 @@ func (c *Client) Transfer(ctx context.Context, id int64) (Transfer, error) {
 	return p, e
 }
 func (p Charge) Evidence() (Evidence, error) {
+	return p.evidence(true)
+}
+
+func (p Charge) evidence(requireAccount bool) (Evidence, error) {
 	a, e := Kobo(p.Amount)
 	if e != nil {
 		return Evidence{}, e
@@ -177,7 +181,7 @@ func (p Charge) Evidence() (Evidence, error) {
 	if e != nil {
 		return Evidence{}, e
 	}
-	if p.ID <= 0 || !reference.MatchString(p.Ref) || p.Currency != "NGN" || p.Method != "bank_transfer" || p.Status != "successful" || !account.MatchString(p.Meta.Account) || a <= 0 || ch != a || s <= 0 || s > a || f+mf != a-s {
+	if p.ID <= 0 || !reference.MatchString(p.Ref) || p.Currency != "NGN" || p.Method != "bank_transfer" || p.Status != "successful" || (requireAccount && !account.MatchString(p.Meta.Account)) || a <= 0 || ch != a || s <= 0 || s > a || f+mf != a-s {
 		return Evidence{}, errors.New("charge is not a matching, successful NGN bank receipt with reconciled fees")
 	}
 	return Evidence{Kind: "charge", ID: p.ID, Reference: p.Ref, Status: "successful", Currency: p.Currency, AccountLast4: last4(p.Meta.Account), AmountKobo: a, FeeKobo: f, MerchantFeeKobo: mf, SettledKobo: &s, Environment: "test"}, nil
@@ -193,6 +197,27 @@ func (p Charge) Match(ref, acct string, amount int64) (Evidence, error) {
 	e.ExpectedMatched = true
 	return e, nil
 }
+
+// MatchRecordedAccount is only for an already recorded sandbox charge whose
+// ID was returned by the provider at initiation. The caller retrieves the
+// original virtual account independently with the same test API credential.
+// A conflicting receiving-account field is never ignored.
+func (p Charge) MatchRecordedAccount(ref, acct, orderRef, flwRef string, amount int64, verified VirtualAccount) (Evidence, error) {
+	if !verified.Valid() || !account.MatchString(acct) || verified.AccountNumber != acct || verified.OrderRef != orderRef || verified.FlwRef != flwRef || p.Ref != ref || !reference.MatchString(ref) || (p.Meta.Account != "" && p.Meta.Account != acct) {
+		return Evidence{}, errors.New("recorded virtual account binding mismatch")
+	}
+	e, err := p.evidence(false)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if e.AmountKobo != amount {
+		return Evidence{}, errors.New("recorded charge amount mismatch")
+	}
+	e.AccountLast4 = last4(acct)
+	e.ExpectedMatched = true
+	return e, nil
+}
+
 func (p Transfer) Evidence() (Evidence, error) {
 	a, e := Kobo(p.Amount)
 	if e != nil {

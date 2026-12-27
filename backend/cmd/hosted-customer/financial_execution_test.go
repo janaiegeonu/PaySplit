@@ -27,7 +27,7 @@ func TestHostedExecutionGateway(t *testing.T) {
 		enabled                  bool
 		want                     int
 	}{
-		{"POST", "/webhooks/flutterwave", "", "application/json", true, 204}, {"POST", "/webhooks/flutterwave", "", "application/json", false, 404}, {"GET", "/webhooks/flutterwave", "", "", true, 404}, {"POST", "/webhooks/flutterwave?x=1", "", "application/json", true, 404}, {"POST", "/webhooks/flutterwave", origin, "application/json", true, 403}, {"POST", "/webhooks/flutterwave", "", "text/plain", true, 415}, {"POST", "/api/split-executions/manual/confirm", origin, "application/json", true, 404}, {"POST", "/api/admin/payins", origin, "application/json", true, 404}, {"GET", "/api/split-rules", "", "", true, 204},
+		{"POST", "/webhooks/flutterwave", "", "application/json", true, 204}, {"POST", "/webhooks/flutterwave", "", "application/json", false, 404}, {"GET", "/webhooks/flutterwave", "", "", true, 404}, {"POST", "/webhooks/flutterwave?x=1", "", "application/json", true, 404}, {"POST", "/webhooks/flutterwave", origin, "application/json", true, 403}, {"POST", "/webhooks/flutterwave", "", "text/plain", true, 204}, {"POST", "/webhooks/flutterwave", "", "", true, 204}, {"POST", "/webhooks/flutterwave", "", "application/x-www-form-urlencoded", true, 415}, {"POST", "/api/split-executions/manual/confirm", origin, "application/json", true, 404}, {"POST", "/api/admin/payins", origin, "application/json", true, 404}, {"GET", "/api/split-rules", "", "", true, 204},
 	} {
 		h := gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }), http.NotFoundHandler(), map[string]bool{origin: true}, map[string]bool{"*": true}, true, true, v.enabled)
 		r := httptest.NewRequest(v.method, v.path, nil)

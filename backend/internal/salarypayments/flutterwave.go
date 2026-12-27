@@ -11,6 +11,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -112,11 +114,17 @@ func (f *FlutterwaveFlow) Webhook(w http.ResponseWriter, r *http.Request) {
 	var v struct {
 		Event string `json:"event"`
 		Data  struct {
-			ID int64 `json:"id"`
+			ID json.Number `json:"id"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(b, &v) != nil || v.Data.ID <= 0 {
+	if json.Unmarshal(b, &v) != nil {
 		log.Print("Flutterwave webhook rejected: invalid event payload")
+		w.WriteHeader(400)
+		return
+	}
+	chargeID, parseErr := strconv.ParseInt(string(v.Data.ID), 10, 64)
+	if parseErr != nil || chargeID <= 0 {
+		log.Print("Flutterwave webhook rejected: invalid numeric event ID")
 		w.WriteHeader(400)
 		return
 	}
@@ -125,14 +133,14 @@ func (f *FlutterwaveFlow) Webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	digest := sha256.Sum256(b)
-	key := fmt.Sprintf("%s:%d", v.Event, v.Data.ID)
-	_, e = f.Pool.Exec(r.Context(), `INSERT INTO provider_events(provider,environment,external_event_id,event_type,provider_reference,payload_hash,sanitized_payload,signature_verified) VALUES('flutterwave','sandbox',$1,$2,$3,$4,jsonb_build_object('id',$3::text),true) ON CONFLICT(provider,environment,external_event_id) DO NOTHING`, key, v.Event, fmt.Sprint(v.Data.ID), hex.EncodeToString(digest[:]))
+	key := fmt.Sprintf("%s:%d", v.Event, chargeID)
+	_, e = f.Pool.Exec(r.Context(), `INSERT INTO provider_events(provider,environment,external_event_id,event_type,provider_reference,payload_hash,sanitized_payload,signature_verified) VALUES('flutterwave','sandbox',$1,$2,$3,$4,jsonb_build_object('id',$3::text),true) ON CONFLICT(provider,environment,external_event_id) DO NOTHING`, key, v.Event, fmt.Sprint(chargeID), hex.EncodeToString(digest[:]))
 	if e != nil {
 		log.Printf("Flutterwave webhook persistence failed: error_type=%T sqlstate=%s", e, flutterwaveSQLState(e))
 		w.WriteHeader(503)
 		return
 	}
-	log.Printf("Flutterwave webhook accepted: charge_or_transfer_id=%d", v.Data.ID)
+	log.Printf("Flutterwave webhook accepted: charge_or_transfer_id=%d", chargeID)
 	w.WriteHeader(200)
 }
 
@@ -148,6 +156,7 @@ func (f *FlutterwaveFlow) Run(ctx context.Context) {
 		case <-t.C:
 			f.processBatch(ctx)
 			f.processPayouts(ctx)
+			f.reconcileRecordedBatch(ctx)
 		}
 	}
 }
@@ -196,7 +205,7 @@ func (f *FlutterwaveFlow) processBatch(ctx context.Context) {
 	}
 }
 func (f *FlutterwaveFlow) process(ctx context.Context, run uuid.UUID, chargeID int64) error {
-	return f.processVerifiedRun(ctx, run, chargeID, uuid.Nil)
+	return f.processVerifiedRun(ctx, run, chargeID, uuid.Nil, false)
 }
 
 // ReconcileHostedRun accepts only an existing hosted sandbox intent. The caller
@@ -217,14 +226,18 @@ func (f *FlutterwaveFlow) ReconcileHostedRun(ctx context.Context, run, admin uui
 	if state != "awaiting_event" || chargeID <= 0 {
 		return ErrConflict
 	}
-	return f.processVerifiedRun(ctx, run, chargeID, admin)
+	return f.processVerifiedRun(ctx, run, chargeID, admin, true)
 }
 
-func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID, chargeID int64, admin uuid.UUID) (retErr error) {
+func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID, chargeID int64, admin uuid.UUID, apiReconcile bool) (retErr error) {
 	stage := "provider_api"
+	if apiReconcile && (!f.hostedAssessment || !f.AllowIncoming) {
+		return ErrUnsafeEnvironment
+	}
 	defer func() {
 		if retErr != nil {
 			log.Printf("Flutterwave run blocked: run=%s charge=%d stage=%s error_type=%T sqlstate=%s", run, chargeID, stage, retErr, flutterwaveSQLState(retErr))
+			retErr = &FlutterwaveRunError{Stage: stage, Err: retErr}
 		} else {
 			log.Printf("Flutterwave run completed: run=%s charge=%d", run, chargeID)
 		}
@@ -236,14 +249,9 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 	}
 	stage = "provider_evidence"
 	log.Printf("Flutterwave verified fields: charge=%d receiving_account_present=%t receiving_account_last4_available=%t", chargeID, c.Meta.Account != "", len(c.Meta.Account) == 10)
-	ev, e := c.Evidence()
-	if e != nil {
-		log.Printf("Flutterwave run evidence rejected: run=%s", run)
-		return e
-	}
-	if ev.SettledKobo == nil || ev.AmountKobo > MaxPayinKobo {
-		return ErrInvalid
-	}
+	// Full evidence is validated after the recorded run and account are locked.
+	// A missing optional receiving-account field needs independent account lookup.
+	var ev flutterwavesandbox.Evidence
 	stage = "begin_transaction"
 	tx, e := f.Pool.Begin(ctx)
 	if e != nil {
@@ -288,10 +296,25 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 		return e
 	}
 	stage = "provider_account_reference_amount_match"
-	log.Printf("Flutterwave binding checks: charge=%d reference_match=%t account_match=%t amount_match=%t", chargeID, c.Ref == a.RequestRef, c.Meta.Account == string(plain), ev.AmountKobo == amount)
-	if ev, e = c.Match(a.RequestRef, string(plain), amount); e != nil {
-		log.Printf("Flutterwave run account/reference/amount mismatch: run=%s", run)
+	if c.Meta.Account == "" && f.hostedAssessment && strings.HasPrefix(a.Reference, "MockFLWRef-") {
+		// The recorded provider charge ID, immutable unique reference, exact
+		// amount and independently retrieved original virtual account must agree.
+		// Never infer ownership from the sender, last four digits or admin input.
+		stage = "provider_virtual_account_lookup"
+		verified, err := f.Client.GetTestAccount(ctx, a.OrderRef)
+		if err != nil {
+			return err
+		}
+		stage = "provider_account_reference_amount_match"
+		ev, e = c.MatchRecordedAccount(a.RequestRef, string(plain), a.OrderRef, a.Reference, amount, verified)
+	} else {
+		ev, e = c.Match(a.RequestRef, string(plain), amount)
+	}
+	if e != nil {
 		return e
+	}
+	if ev.SettledKobo == nil || ev.AmountKobo > MaxPayinKobo {
+		return ErrInvalid
 	}
 	stage = "provider_event_record"
 	var event uuid.UUID
@@ -307,7 +330,7 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 		}
 	}
 	e = tx.QueryRow(ctx, `SELECT id FROM provider_events WHERE provider='flutterwave' AND environment='sandbox' AND external_event_id=$1 AND signature_verified AND processing_status='received' FOR UPDATE`, fmt.Sprintf("charge.completed:%d", chargeID)).Scan(&event)
-	if errors.Is(e, pgx.ErrNoRows) && admin != uuid.Nil {
+	if errors.Is(e, pgx.ErrNoRows) && apiReconcile {
 		// Evidence obtained by authenticated provider API, NOT a webhook.
 		// Store separate event type/key; never claim a verified signature.
 		source = "flutterwave_verified_api_reconciliation"
@@ -341,13 +364,8 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 		if amount > hostedReceiptMaxKobo {
 			return ErrInvalid
 		}
-		if f.PayoutEnc == nil {
-			for _, rule := range rules {
-				if rule.DestinationType == "beneficiary" {
-					return ErrUnsafeEnvironment
-				}
-			}
-		}
+		// The existing planner records disabled beneficiary payouts as failed
+		// without debiting funds; a confirmed salary must still be credited.
 	}
 	stage = "prepare_rules"
 	if e = f.preparePayoutRules(ctx, tx, user, rules); e != nil {
@@ -389,6 +407,11 @@ func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID,
 	stage = "audit_reconciliation"
 	if admin != uuid.Nil {
 		if _, e = tx.Exec(ctx, `INSERT INTO audit_logs(actor_type,actor_id,action,entity_type,entity_id,metadata) VALUES('admin',$1,'flutterwave_payin_reconciled','flutterwave_payin_run',$2,jsonb_build_object('source',$3::text,'chargeId',$4::bigint,'salaryPaymentId',$5::uuid::text))`, admin, run, source, chargeID, payment); e != nil {
+			return e
+		}
+	}
+	if apiReconcile && admin == uuid.Nil {
+		if _, e = tx.Exec(ctx, `INSERT INTO audit_logs(actor_type,action,entity_type,entity_id,metadata) VALUES('system','flutterwave_payin_reconciled','flutterwave_payin_run',$1,jsonb_build_object('source',$2::text,'chargeId',$3::bigint,'salaryPaymentId',$4::uuid::text))`, run, source, chargeID, payment); e != nil {
 			return e
 		}
 	}

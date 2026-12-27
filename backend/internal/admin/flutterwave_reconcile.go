@@ -101,7 +101,12 @@ func hostedPayinReconcile(f *salarypayments.FlutterwaveFlow, enabled bool, email
 		actor, _ := uuid.Parse(a.ID)
 		if e = f.ReconcileHostedRun(ctx, run, actor); e != nil {
 			log.Printf("Flutterwave reconciliation deferred: run=%s error_type=%T", run, e)
-			fail(w, 409, "Payment remains unresolved. Provider evidence, account binding, current eligibility or ledger checks did not pass. Do not send another payment.")
+			var blocked *salarypayments.FlutterwaveRunError
+			if errors.As(e, &blocked) {
+				fail(w, 409, "Payment remains unresolved at stage: "+blocked.Stage+". Do not send another payment.")
+			} else {
+				fail(w, 409, "Payment remains unresolved before verification. Do not send another payment.")
+			}
 			return
 		}
 		reply(w, 200, map[string]any{"state": "processed", "replayed": false})
