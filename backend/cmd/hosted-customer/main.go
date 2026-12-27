@@ -86,11 +86,21 @@ func main() {
 	h.RegisterRoutes(router)
 	googleEnabled, e := hostedFlag(os.Getenv("ENABLE_HOSTED_GOOGLE_AUTH"))
 	if e != nil {
-		log.Fatal("Invalid hosted Google flag")
+		log.Print("Hosted Google disabled: ENABLE_HOSTED_GOOGLE_AUTH must be 0 or 1")
+		googleEnabled = false
 	}
-	if e = h.RegisterGoogleRoutes(router, auth.GoogleConfig{Enabled: googleEnabled, AppEnv: "hosted_customer", ClientID: os.Getenv("GOOGLE_CLIENT_ID"), ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"), RedirectURL: os.Getenv("GOOGLE_REDIRECT_URL"), HostedOrigin: origin, EmailPermitted: func(email string) bool { return emailPermitted(emails, email) }}); e != nil {
-		log.Fatal("Hosted Google authentication configuration invalid")
+	googleConfig := auth.GoogleConfig{Enabled: googleEnabled, AppEnv: "hosted_customer", ClientID: os.Getenv("GOOGLE_CLIENT_ID"), ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"), RedirectURL: os.Getenv("GOOGLE_REDIRECT_URL"), HostedOrigin: origin, EmailPermitted: func(email string) bool { return emailPermitted(emails, email) }}
+	if e = h.RegisterGoogleRoutes(router, googleConfig); e != nil {
+		// RegisterGoogleRoutes validates before registering any enabled route.
+		// Fail closed for Google without taking unrelated services offline.
+		log.Printf("Hosted Google disabled: %v", e)
+		googleEnabled = false
+		googleConfig.Enabled = false
+		if e = h.RegisterGoogleRoutes(router, googleConfig); e != nil {
+			log.Fatal("Unable to register disabled Google status route")
+		}
 	}
+	log.Printf("Hosted Google startup configuration: enabled=%t", googleEnabled)
 	adminEnabled, e := hostedFlag(os.Getenv("ENABLE_HOSTED_ADMIN"))
 	if e != nil {
 		log.Fatal("Invalid hosted admin flag")

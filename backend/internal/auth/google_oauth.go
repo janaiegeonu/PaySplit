@@ -90,13 +90,28 @@ func (h *Handler) RegisterGoogleRoutes(router chi.Router, c GoogleConfig) error 
 		return errors.New("Google authentication database unavailable")
 	}
 	hosted := c.AppEnv == "hosted_customer"
-	if !strings.HasSuffix(c.ClientID, ".apps.googleusercontent.com") || strings.TrimSpace(c.ClientSecret) == "" || h.cookie.Domain != "" {
-		return errors.New("Google OAuth credentials or cookie policy invalid")
+	if !strings.HasSuffix(c.ClientID, ".apps.googleusercontent.com") || strings.TrimSpace(c.ClientID) != c.ClientID {
+		return errors.New("GOOGLE_CLIENT_ID missing or invalid")
+	}
+	if strings.TrimSpace(c.ClientSecret) == "" || strings.TrimSpace(c.ClientSecret) != c.ClientSecret {
+		return errors.New("GOOGLE_CLIENT_SECRET missing or has surrounding whitespace")
+	}
+	if h.cookie.Domain != "" {
+		return errors.New("Google OAuth cookie domain policy invalid")
 	}
 	cookieName, cookiePath := googleFlowCookie, "/api/auth/google/callback"
 	if hosted {
-		if !hostedassessment.Allowed(h.service.pool, c.AppEnv) || !googleHostedOrigin(c.HostedOrigin) || c.RedirectURL != c.HostedOrigin+"/api/auth/google/callback" || !h.cookie.Secure || h.cookie.Name != "__Host-paysplit_session" || c.EmailPermitted == nil {
-			return errors.New("Hosted Google OAuth configuration invalid")
+		if !hostedassessment.Allowed(h.service.pool, c.AppEnv) {
+			return errors.New("Hosted Google OAuth assessment database policy refused")
+		}
+		if !googleHostedOrigin(c.HostedOrigin) {
+			return errors.New("APP_BASE_URL is not a valid hosted HTTPS origin")
+		}
+		if c.RedirectURL != c.HostedOrigin+"/api/auth/google/callback" {
+			return errors.New("GOOGLE_REDIRECT_URL must equal APP_BASE_URL plus /api/auth/google/callback")
+		}
+		if !h.cookie.Secure || h.cookie.Name != "__Host-paysplit_session" || c.EmailPermitted == nil {
+			return errors.New("Hosted Google OAuth cookie or email policy invalid")
 		}
 		cookieName, cookiePath = "__Host-paysplit_google_flow", "/"
 	} else if (c.AppEnv != "development" && c.AppEnv != "local" && c.AppEnv != "test") || c.RedirectURL != googleLocalRedirect || h.cookie.Secure {
