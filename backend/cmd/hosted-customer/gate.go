@@ -365,7 +365,7 @@ func adminRoute(method, path string, execution bool) bool {
 		return method == "GET" || method == "PUT"
 	case "/api/admin/me", "/api/admin/overview", "/api/admin/users", "/api/admin/salary-payments", "/api/admin/audit", "/api/admin/analytics", "/api/admin/workspace/capabilities", "/api/admin/security/capability":
 		return method == "GET"
-	case "/api/admin/flutterwave/payins", "/api/admin/flutterwave/payins/preview":
+	case "/api/admin/flutterwave/payins", "/api/admin/flutterwave/payins/preview", "/api/admin/flutterwave/payins/reconcile":
 		return execution && method == "POST"
 	}
 	if method != "GET" {

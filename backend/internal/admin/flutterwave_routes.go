@@ -176,6 +176,9 @@ func registerFlutterwaveRoutes(r chi.Router, f *salarypayments.FlutterwaveFlow, 
 	}
 	r.Post("/api/admin/flutterwave/payins/preview", submit(false))
 	r.Post("/api/admin/flutterwave/payins", submit(true))
+	if hostedEmail != "" {
+		r.Post("/api/admin/flutterwave/payins/reconcile", hostedPayinReconcile(f, enabled, hostedEmail))
+	}
 	r.Get("/api/admin/flutterwave/payins/{userID}", func(w http.ResponseWriter, r *http.Request) {
 		token, ok := tokenFrom(r)
 		if !ok {

@@ -98,11 +98,13 @@ func (f *FlutterwaveFlow) Webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	h := r.Header.Values("verif-hash")
 	if len(h) != 1 || subtle.ConstantTimeCompare([]byte(h[0]), []byte(f.Secret)) != 1 {
+		log.Print("Flutterwave webhook rejected: authentication")
 		w.WriteHeader(401)
 		return
 	}
 	b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	if e != nil {
+		log.Print("Flutterwave webhook rejected: unreadable body")
 		w.WriteHeader(400)
 		return
 	}
@@ -113,6 +115,7 @@ func (f *FlutterwaveFlow) Webhook(w http.ResponseWriter, r *http.Request) {
 		} `json:"data"`
 	}
 	if json.Unmarshal(b, &v) != nil || v.Data.ID <= 0 {
+		log.Print("Flutterwave webhook rejected: invalid event payload")
 		w.WriteHeader(400)
 		return
 	}
@@ -124,6 +127,7 @@ func (f *FlutterwaveFlow) Webhook(w http.ResponseWriter, r *http.Request) {
 	key := fmt.Sprintf("%s:%d", v.Event, v.Data.ID)
 	_, e = f.Pool.Exec(r.Context(), `INSERT INTO provider_events(provider,environment,external_event_id,event_type,provider_reference,payload_hash,sanitized_payload,signature_verified) VALUES('flutterwave','sandbox',$1,$2,$3,$4,jsonb_build_object('id',$3::text),true) ON CONFLICT(provider,environment,external_event_id) DO NOTHING`, key, v.Event, fmt.Sprint(v.Data.ID), hex.EncodeToString(digest[:]))
 	if e != nil {
+		log.Printf("Flutterwave webhook persistence failed: error_type=%T", e)
 		w.WriteHeader(503)
 		return
 	}
@@ -190,12 +194,39 @@ func (f *FlutterwaveFlow) processBatch(ctx context.Context) {
 	}
 }
 func (f *FlutterwaveFlow) process(ctx context.Context, run uuid.UUID, chargeID int64) error {
+	return f.processVerifiedRun(ctx, run, chargeID, uuid.Nil)
+}
+
+// ReconcileHostedRun accepts only an existing hosted sandbox intent. The caller
+// must authenticate and authorize the administrator before invoking this method.
+// No new charge is created, and the provider response is independently matched.
+func (f *FlutterwaveFlow) ReconcileHostedRun(ctx context.Context, run, admin uuid.UUID) error {
+	if !f.hostedAssessment || !f.AllowIncoming || admin == uuid.Nil || run == uuid.Nil {
+		return ErrUnsafeEnvironment
+	}
+	var chargeID int64
+	var state string
+	if err := f.Pool.QueryRow(ctx, `SELECT state,COALESCE(charge_id,0) FROM flutterwave_payin_runs WHERE id=$1 AND admin_id=$2`, run, admin).Scan(&state, &chargeID); err != nil {
+		return err
+	}
+	if state == "processed" {
+		return nil
+	}
+	if state != "awaiting_event" || chargeID <= 0 {
+		return ErrConflict
+	}
+	return f.processVerifiedRun(ctx, run, chargeID, admin)
+}
+
+func (f *FlutterwaveFlow) processVerifiedRun(ctx context.Context, run uuid.UUID, chargeID int64, admin uuid.UUID) error {
 	c, e := f.Client.Charge(ctx, chargeID)
 	if e != nil {
+		log.Printf("Flutterwave run verification unavailable: run=%s", run)
 		return e
 	}
 	ev, e := c.Evidence()
 	if e != nil {
+		log.Printf("Flutterwave run evidence rejected: run=%s", run)
 		return e
 	}
 	if ev.SettledKobo == nil || ev.AmountKobo > MaxPayinKobo {
@@ -224,7 +255,12 @@ func (f *FlutterwaveFlow) process(ctx context.Context, run uuid.UUID, chargeID i
 		return e
 	}
 	if state == "processed" {
-		return nil
+		// A genuine late webhook after API reconciliation is acknowledged but
+		// never posts another receipt. The original event remains unchanged.
+		if _, e = tx.Exec(ctx, `UPDATE provider_events SET processing_status='ignored',failure_reason='receipt_already_processed',processed_at=NOW() WHERE provider='flutterwave' AND environment='sandbox' AND external_event_id=$1 AND signature_verified AND processing_status='received'`, fmt.Sprintf("charge.completed:%d", chargeID)); e != nil {
+			return e
+		}
+		return tx.Commit(ctx)
 	}
 	if state != "awaiting_event" || salary != a.ID || storedCharge != chargeID {
 		return ErrConflict
@@ -234,10 +270,33 @@ func (f *FlutterwaveFlow) process(ctx context.Context, run uuid.UUID, chargeID i
 		return e
 	}
 	if ev, e = c.Match(a.RequestRef, string(plain), amount); e != nil {
+		log.Printf("Flutterwave run account/reference/amount mismatch: run=%s", run)
 		return e
 	}
 	var event uuid.UUID
+	source := "flutterwave_verified_webhook"
+	if admin != uuid.Nil {
+		// Bind reconciliation to the original administrator and existing run.
+		var owner uuid.UUID
+		if e = tx.QueryRow(ctx, `SELECT admin_id FROM flutterwave_payin_runs WHERE id=$1`, run).Scan(&owner); e != nil {
+			return e
+		}
+		if owner != admin || !f.hostedAssessment {
+			return ErrUnsafeEnvironment
+		}
+	}
 	e = tx.QueryRow(ctx, `SELECT id FROM provider_events WHERE provider='flutterwave' AND environment='sandbox' AND external_event_id=$1 AND signature_verified AND processing_status='received' FOR UPDATE`, fmt.Sprintf("charge.completed:%d", chargeID)).Scan(&event)
+	if errors.Is(e, pgx.ErrNoRows) && admin != uuid.Nil {
+		// Evidence obtained by authenticated provider API, NOT a webhook.
+		// Store separate event type/key; never claim a verified signature.
+		source = "flutterwave_verified_api_reconciliation"
+		proof, err := json.Marshal(map[string]any{"chargeId": chargeID, "runId": run.String(), "grossKobo": ev.AmountKobo, "feeKobo": ev.FeeKobo + ev.MerchantFeeKobo, "settledKobo": *ev.SettledKobo, "currency": "NGN", "source": "provider_api"})
+		if err != nil {
+			return err
+		}
+		digest := sha256.Sum256(proof)
+		e = tx.QueryRow(ctx, `INSERT INTO provider_events(provider,environment,external_event_id,event_type,provider_reference,payload_hash,sanitized_payload,signature_verified) VALUES('flutterwave','sandbox',$1,'charge.api_reconciled',$2,$3,$4::jsonb,false) RETURNING id`, fmt.Sprintf("charge.api_reconciled:%d", chargeID), fmt.Sprint(chargeID), hex.EncodeToString(digest[:]), string(proof)).Scan(&event)
+	}
 	if e != nil {
 		return e
 	}
@@ -283,7 +342,7 @@ func (f *FlutterwaveFlow) process(ctx context.Context, run uuid.UUID, chargeID i
 			return e
 		}
 	} else {
-		result, err := persistSplitProvider(ctx, tx, user, payment, balance, amount, *ev.SettledKobo, rules, plan, "automatic", "flutterwave_verified_webhook", "", "flutterwave")
+		result, err := persistSplitProvider(ctx, tx, user, payment, balance, amount, *ev.SettledKobo, rules, plan, "automatic", source, "", "flutterwave")
 		if err != nil {
 			return err
 		}
@@ -296,6 +355,11 @@ func (f *FlutterwaveFlow) process(ctx context.Context, run uuid.UUID, chargeID i
 	_, e = tx.Exec(ctx, `UPDATE flutterwave_payin_runs SET state='processed',salary_payment_id=$2,split_execution_id=$3::text::uuid WHERE id=$1`, run, payment, execution)
 	if e != nil {
 		return e
+	}
+	if admin != uuid.Nil {
+		if _, e = tx.Exec(ctx, `INSERT INTO audit_logs(actor_type,actor_id,action,entity_type,entity_id,metadata) VALUES('admin',$1,'flutterwave_payin_reconciled','flutterwave_payin_run',$2,jsonb_build_object('source',$3::text,'chargeId',$4::bigint,'salaryPaymentId',$5::uuid::text))`, admin, run, source, chargeID, payment); e != nil {
+			return e
+		}
 	}
 	return tx.Commit(ctx)
 }
