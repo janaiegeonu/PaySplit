@@ -18,7 +18,7 @@ const (
 	argonSaltLength         = 16
 	argonKeyLength          = 32
 
-	minPasswordLength = 12
+	minPasswordLength = 8
 	maxPasswordLength = 128
 )
 

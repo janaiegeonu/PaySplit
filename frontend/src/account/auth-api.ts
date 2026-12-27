@@ -21,7 +21,7 @@ export function validate(mode:Mode,values:Credentials):FieldErrors {
   if(mode==='register'){
     if(!values.firstName.trim()||[...values.firstName.trim()].length>80)errors.firstName='Enter your first name (up to 80 characters).';
     if(!values.lastName.trim()||[...values.lastName.trim()].length>80)errors.lastName='Enter your last name (up to 80 characters).';
-    if([...values.password].length<12||[...values.password].length>128)errors.password='Use between 12 and 128 characters.';
+    if([...values.password].length<8||[...values.password].length>128)errors.password='Use between 8 and 128 characters.';
     if(!values.confirmPassword||values.confirmPassword!==values.password)errors.confirmPassword='Enter the same password again.';
   }else if(!values.password)errors.password='Enter your password.';
   return errors;

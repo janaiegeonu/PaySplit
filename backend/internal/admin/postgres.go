@@ -72,7 +72,7 @@ func (s postgresStore) Login(ctx context.Context, email, password, tokenHash str
 		}
 	}
 	match := bcrypt.CompareHashAndPassword(hash, []byte(password)) == nil
-	if !match || a.ID == "" || status != "active" || a.Role != "observer" || (s.hostedEmail != "" && (a.Email != s.hostedEmail || len(password) < 16)) {
+	if !match || a.ID == "" || status != "active" || a.Role != "observer" || (s.hostedEmail != "" && a.Email != s.hostedEmail) {
 		if e = audit(ctx, tx, a.ID, "admin_login_denied", "admin_account", a.ID); e != nil {
 			return a, expires, e
 		}
@@ -169,7 +169,7 @@ func CreateAccount(ctx context.Context, pool *pgxpool.Pool, env, email, first, l
 	return createAccount(ctx, pool, env, email, first, last, password, false)
 }
 func CreateHostedAccount(ctx context.Context, pool *pgxpool.Pool, env, email, first, last, password string, payins bool) (Identity, error) {
-	if !hostedassessment.Allowed(pool, env) || len(password) < 16 {
+	if !hostedassessment.Allowed(pool, env) {
 		return Identity{}, ErrInvalid
 	}
 	return createAccount(ctx, pool, env, email, first, last, password, payins)

@@ -48,3 +48,16 @@ func TestVerifyPasswordRejectsMalformedHash(t *testing.T) {
 		}
 	}
 }
+
+func TestEightCharacterPasswordBoundary(t *testing.T) {
+	for _, s := range []string{"Aa1!bcde", "abcdefgh", strings.Repeat("é", 8)} {
+		if err := validatePassword(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []string{"abcdefg", strings.Repeat("é", 7)} {
+		if validatePassword(s) == nil {
+			t.Fatal("short password accepted")
+		}
+	}
+}

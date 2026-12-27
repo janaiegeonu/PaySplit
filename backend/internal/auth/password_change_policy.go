@@ -20,7 +20,7 @@ type passwordChangeInput struct {
 // This local release accepts a conservative subset of registration passwords.
 // Do not trim passwords, silently truncate bytes, or change the hashing algorithm.
 func passwordChangeValid(s string) bool {
-	if !utf8.ValidString(s) || utf8.RuneCountInString(s) < 12 || len(s) > 72 || strings.TrimSpace(s) != s {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) < minPasswordLength || len(s) > 72 || strings.TrimSpace(s) != s {
 		return false
 	}
 	var upper, lower, digit, symbol bool
@@ -47,7 +47,7 @@ func decodePasswordChange(w http.ResponseWriter, r *http.Request) (passwordChang
 		return v, errors.New("Current password and explicit confirmation are required")
 	}
 	if v.NewPassword != v.ConfirmPassword || v.NewPassword == v.CurrentPassword || !passwordChangeValid(v.NewPassword) {
-		return v, errors.New("Use a different matching password: 12 or more characters, up to 72 bytes, with uppercase, lowercase, number and symbol")
+		return v, errors.New("Use a different matching password: 8 or more characters, up to 72 bytes, with uppercase, lowercase, number and symbol")
 	}
 	return v, nil
 }

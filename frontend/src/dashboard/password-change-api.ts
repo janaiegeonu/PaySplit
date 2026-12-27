@@ -1,11 +1,11 @@
 export function validNewPassword(value:string):boolean{
- return Array.from(value).length>=12&&new TextEncoder().encode(value).length<=72&&value.trim()===value&&!/\p{Cc}/u.test(value)&&/\p{Lu}/u.test(value)&&/\p{Ll}/u.test(value)&&/\p{Nd}/u.test(value)&&/[\p{P}\p{S}]/u.test(value)
+ return Array.from(value).length>=8&&new TextEncoder().encode(value).length<=72&&value.trim()===value&&!/\p{Cc}/u.test(value)&&/\p{Lu}/u.test(value)&&/\p{Ll}/u.test(value)&&/\p{Nd}/u.test(value)&&/[\p{P}\p{S}]/u.test(value)
 }
 export function passwordChangeProblem(current:string,next:string,match:string,confirmed:boolean):string{
  if(!current)return 'Enter your current password.'
  if(new TextEncoder().encode(current).length>512)return 'The current password is too long.'
  if(!next)return 'Enter your new password.'
- if(!validNewPassword(next))return 'Use 12 or more characters (up to 72 UTF-8 bytes), uppercase, lowercase, a number and a symbol. No leading or trailing whitespace or control characters.'
+ if(!validNewPassword(next))return 'Use 8 or more characters (up to 72 UTF-8 bytes), uppercase, lowercase, a number and a symbol. No leading or trailing whitespace or control characters.'
  if(next===current)return 'Choose a password different from your current password.'
  if(!match)return 'Confirm your new password.'
  if(next!==match)return 'Your new passwords do not match.'

@@ -8,7 +8,7 @@
  if(valid){request.hidden=true;reset.hidden=false;el('title').textContent='Choose a new password';el('intro').textContent='Complete your recovery. Existing account sessions will be revoked.';again.hidden=false;el('password').focus();}else if(token){token='';report('This recovery link is invalid. Request another one.',true);}
  function passwordProblem(password,confirm,agreed){
   if(!password)return 'Enter your new password.';
-  if(Array.from(password).length<12||new TextEncoder().encode(password).length>72||password.trim()!==password||!/\p{Lu}/u.test(password)||!/\p{Ll}/u.test(password)||!/\p{Nd}/u.test(password)||!/[\p{P}\p{S}]/u.test(password)||/\p{Cc}/u.test(password))return 'Use at least 12 characters (up to 72 UTF-8 bytes), uppercase, lowercase, a number and a symbol. No leading or trailing whitespace or control characters.';
+  if(Array.from(password).length<8||new TextEncoder().encode(password).length>72||password.trim()!==password||!/\p{Lu}/u.test(password)||!/\p{Ll}/u.test(password)||!/\p{Nd}/u.test(password)||!/[\p{P}\p{S}]/u.test(password)||/\p{Cc}/u.test(password))return 'Use at least 8 characters (up to 72 UTF-8 bytes), uppercase, lowercase, a number and a symbol. No leading or trailing whitespace or control characters.';
   if(!confirm)return 'Confirm your new password.';
   if(password!==confirm)return 'Your new passwords do not match.';
   if(!agreed)return 'Tick the confirmation box to acknowledge that all existing sessions will be signed out.';

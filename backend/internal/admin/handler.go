@@ -67,7 +67,7 @@ func ValidEmail(v string) bool {
 
 // bcrypt supports at most 72 bytes, not 72 Unicode characters.
 func ValidPassword(v string) bool {
-	return utf8.ValidString(v) && len(v) >= 8 && len(v) <= 72 && strings.IndexFunc(v, unicode.IsControl) < 0
+	return utf8.ValidString(v) && utf8.RuneCountInString(v) >= 8 && len(v) <= 72 && strings.IndexFunc(v, unicode.IsControl) < 0
 }
 func ValidName(v string) bool {
 	return v == strings.TrimSpace(v) && v != "" && utf8.ValidString(v) && utf8.RuneCountInString(v) <= 80 && strings.IndexFunc(v, unicode.IsControl) < 0

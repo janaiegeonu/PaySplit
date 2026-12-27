@@ -24,8 +24,12 @@ func run() error {
 	last := flag.String("last-name", "", "last name")
 	confirm := flag.Bool("confirm-local", false, "confirm local observer creation")
 	hosted := flag.Bool("confirm-hosted", false, "confirm dedicated hosted assessment observer creation")
+	reset := flag.Bool("reset-existing", false, "reset an existing active hosted observer password and revoke sessions")
 	permitPayins := flag.Bool("allow-hosted-payins", false, "grant only this new hosted administrator sandbox pay-in permission")
 	flag.Parse()
+	if *reset && (!*hosted || *permitPayins) {
+		return fmt.Errorf("Password reset requires confirm-hosted and cannot change pay-in permissions")
+	}
 	if *permitPayins && !*hosted {
 		return fmt.Errorf("Hosted pay-in permission requires confirm-hosted")
 	}
@@ -67,7 +71,7 @@ func run() error {
 	}
 	p, e := bufio.NewReader(io.LimitReader(os.Stdin, 74)).ReadString('\n')
 	if e != nil || !admin.ValidPassword(strings.TrimSuffix(p, "\n")) {
-		return fmt.Errorf("Password input failed validation")
+		return fmt.Errorf("Password must contain at least 8 characters and at most 72 UTF-8 bytes, with no control characters")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -76,11 +80,13 @@ func run() error {
 		return e
 	}
 	defer pool.Close()
-	if *hosted && (!hostedassessment.Allowed(pool, env) || len(strings.TrimSuffix(p, "\n")) < 16) {
-		return fmt.Errorf("Hosted administrator requires dedicated TLS database and at least 16 password bytes")
+	if *hosted && !hostedassessment.Allowed(pool, env) {
+		return fmt.Errorf("Hosted administrator requires a direct dedicated Neon assessment database with verified TLS")
 	}
 	var a admin.Identity
-	if *hosted {
+	if *reset {
+		a, e = admin.ResetHostedPassword(ctx, pool, env, strings.ToLower(strings.TrimSpace(*email)), strings.TrimSuffix(p, "\n"))
+	} else if *hosted {
 		a, e = admin.CreateHostedAccount(ctx, pool, env, strings.ToLower(strings.TrimSpace(*email)), strings.TrimSpace(*first), strings.TrimSpace(*last), strings.TrimSuffix(p, "\n"), *permitPayins)
 	} else {
 		a, e = admin.CreateAccount(ctx, pool, env, strings.ToLower(strings.TrimSpace(*email)), strings.TrimSpace(*first), strings.TrimSpace(*last), strings.TrimSuffix(p, "\n"))
