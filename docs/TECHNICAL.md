@@ -1,6 +1,6 @@
-# PaySplit — Technical documentation (16.15B)
+# PaySplit — System architecture & engineering
 
-**Scope:** current assessment architecture reconstructed from the uploaded repository and subsequent phase patches. Verify against the actual committed repository before submission. No new application behavior is introduced by these final-stage documents.
+**Scope:** architecture and operational configuration of the PaySplit assessment application.
 
 ## Runtime boundaries
 
@@ -52,7 +52,7 @@ Do not copy secrets into README, logs, screenshots, Git or submissions. Retain e
 | Email | `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`, `ENABLE_HOSTED_TRANSACTIONAL_EMAIL`, `HOSTED_TRANSACTIONAL_EMAIL_RECIPIENTS`, `HOSTED_TRANSACTIONAL_EMAIL_SINCE` |
 | Local only | `DATABASE_URL`, `TEST_DATABASE_URL`, `ENABLE_GOOGLE_AUTH`, `COOKIE_SECURE`, `COOKIE_DOMAIN`, local provider and SMTP settings already configured in `cmd/api` |
 
-Google Cloud: Web application OAuth client; exact HTTPS production origin and callback, testing audience/branding as approved. Never share the client secret. For hosted administrator permissions, follow `PHASE_16_14F3C_1A_ADMIN_COMPLETE.md`. Permission assignment updates the database, not Git. Admin pay-ins require both global enablement and individual permission, eligible customer and approved test provider.
+Google Cloud: Web application OAuth client; exact HTTPS production origin and callback, testing audience/branding as approved. Never share the client secret. Hosted administrator pay-in permissions are managed through the trusted `cmd/admin-create` utility. Permission assignment updates the database, not Git. Admin pay-ins require both global enablement and individual permission, eligible customer and approved test provider.
 
 ## Security and operational controls
 
@@ -77,11 +77,11 @@ Domain services live under `backend/internal`: auth, users, kyc, salaryaccounts,
 | `/api/admin/security/recovery/request`, `/api/admin/security/recovery/reset` | Admin recovery |
 | `/api/admin/security/password` | Admin password change |
 
-## Release limitations and open decisions
+## Sandbox operating boundaries
 
 - Sandbox is not proof of real-money settlement, commercial launch, international KYC, approved operating model or regulatory compliance.
 - External payouts remain disabled unless the configured provider capability is explicitly verified. FR-11 is provider-dependent. FR-18/19/27/28/32 require real configured sandbox confirmation, not manufactured ledger entries.
-- Verify international requirements against the PRD, fee policy, payout limits, salary identification, statement fields, email event coverage and metrics thresholds. Document board-approved exceptions explicitly.
+- Verify international requirements against the PRD, fee policy, payout limits, salary identification, statement fields, email event coverage and metrics thresholds. Record any approved scope exceptions.
 - The final acceptance runner cannot certify authenticated flows, email delivery, mobile audio, provider results or every non-functional requirement. Those need evidence in the acceptance matrix.
 
 ## Build reproducibility

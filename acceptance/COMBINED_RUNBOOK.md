@@ -1,6 +1,6 @@
-# Phase 16.15A.4–A.9 — Combined release acceptance
+# Release verification runbook
 
-This bundle changes test/reporting files only. It does not replace the application, lockfile, deployed settings or database. No real funds, identity documents or live credentials. Do not enable external payouts merely to obtain a passing test.
+No real funds, identity documents or live credentials. Do not enable external payouts merely to obtain a passing test.
 
 ## Run in one session
 
@@ -34,4 +34,4 @@ Test actual deployed browser on desktop and phone (Safari/Chrome as available), 
 
 ## A.9 Sign-off
 
-Complete all 33 rows and nonfunctional gates, review PRD sections 10–15 including success metrics owners/windows/thresholds and regional/provider scope. 32 must-have requirements plus conditional FR-11. Mark partial or blocked where evidence is incomplete; mandatory exceptions require reviewer approval. No production launch authorization from this sandbox review. Next planned phase: 16.15B professional README and technical documentation; 16.15C submission follows. Documentation may proceed with transparent open issues, but do not claim full acceptance prematurely.
+Complete all 33 rows and nonfunctional gates, review PRD sections 10–15 including success metrics owners/windows/thresholds and regional/provider scope. 32 must-have requirements plus conditional FR-11. Mark partial or blocked where evidence is incomplete; mandatory exceptions require reviewer approval. No production launch authorization from this sandbox review. Record the review outcome in the release record.

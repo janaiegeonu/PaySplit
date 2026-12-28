@@ -1,4 +1,4 @@
-# PaySplit v1.2 — Final PRD acceptance (16.15A)
+# PaySplit v1.2 — Criterion-level verification checklist
 
 **Source:** PaySplit PRD v1.2, §8.1–8.9 (FR-01–33), §10–11, §14–15. This is a traceability and test worksheet, not a replacement for the original PRD. The checklist covers the main acceptance cases; use the original PRD for every criterion at sign-off. FR-11 is Should-have, subject to provider support; the other 32 are Must-have.
 

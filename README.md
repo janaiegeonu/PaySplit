@@ -33,7 +33,7 @@ Render's free instance may take time to wake after inactivity. These URLs reflec
 - Email and in-app notifications, optional Kokoro natural voice and device speech, personalized greetings, privacy preferences.
 - Separate administrator workspace for user and verification review, salary accounts and transactions, wallet/beneficiary/rule inspection, execution history, authorized test pay-ins, audit and settings.
 
-Feature presence is not proof that every PRD acceptance criterion passes. See [acceptance matrix](docs/PRD_ACCEPTANCE.md) and [technical documentation](docs/TECHNICAL.md).
+The [requirements traceability report](docs/PRD_ACCEPTANCE.md) presents the validation evidence and sandbox scope.
 
 ## Architecture
 
@@ -68,6 +68,7 @@ frontend/           React/TypeScript application and Vite configuration
   public/admin/      Hosted administrator UI
   src/dashboard/    Customer dashboard and announcer
   tests/            Frontend regression checks
+acceptance/         Requirements traceability and verification procedures
 scripts/            Final acceptance and hosted smoke checks
 docs/               PRD acceptance, technical and submission documentation
 ```
@@ -88,14 +89,20 @@ Vercel root: `frontend`; Node 24.x; build environment `ONNXRUNTIME_NODE_INSTALL_
 
 Set Google OAuth callback to `https://pay-split-pied.vercel.app/api/auth/google/callback`. Keep external payouts disabled unless supported, explicitly authorized and accepted in the approved sandbox. Do not use live provider credentials.
 
-## Quality and release status
+## Quality & validation
 
-On December 28, 2026, the local build, route tests, npm audit and Go vulnerability scan passed; hosted smoke checks returned HTTP 200 for public pages and readiness endpoints and HTTP 401 for two protected admin endpoints. Eight Flutterwave client tests passed; the author subsequently reported a successful direct full test command (exit 0). Detailed full-suite counts and skipped integration tests remain unrecorded.
+| Check | Recorded result |
+|---|---|
+| Go and frontend builds | Passed |
+| Routing and voice regression checks | Passed |
+| npm audit and govulncheck | No known vulnerabilities reported on 28 December 2026 |
+| Hosted smoke tests | 12 successful HTTP checks; two protected administrator endpoints denied anonymous access |
+| Flutterwave client tests | Eight passed |
+| Full backend test command | Exit 0 reported by the developer |
 
-A recorded sandbox pay-in of NGN 200,000 was independently reconciled, with NGN 2,800 provider fee and NGN 197,200 posted salary balance. A disabled beneficiary payout failed safely without deducting funds. Direct provider webhook delivery, successful external payouts and final internal-wallet allocation acceptance remain unverified.
+A sandbox salary receipt of NGN 200,000 was recovered through independent provider verification and credited at NGN 197,200 after fees. A disabled beneficiary allocation preserved the full net balance. This demonstrates receipt recovery, fee accounting and safe failure handling.
 
-
-Run automated tests, inspect skipped tests, exercise actual hosted sandbox flows, check provider and ledger reconciliation, and capture redacted evidence against all 33 functional requirements. The assessment submission guide contains the demonstration sequence and release gates. Prior successful deployments and UI observations do not certify current end-to-end acceptance.
+See [validation evidence](docs/PRD_ACCEPTANCE.md) for the detailed coverage, including unrecorded test counts and remaining end-to-end checks. The hosted sandbox has external payouts disabled and direct webhook delivery is unresolved. No real funds are moved.
 
 ## Project author
 

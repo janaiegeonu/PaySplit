@@ -34,4 +34,4 @@ The selection prioritizes financial correctness, a responsive user experience, a
 - Explicit eligibility and separate administrator permissions rather than UI-only access restrictions.
 - Sandbox-only execution and disabled external payouts until provider authorization is demonstrated.
 
-These decisions favor correctness over pretending unsupported provider operations succeeded.
+These decisions prioritize traceable financial outcomes, explicit provider capabilities and reproducible deployment.
