@@ -1,0 +1,34 @@
+ID	Requirement	Priority	Status	Commit/date	Evidence	Blocker/owner
+FR-01	Register an account and verify email	Must have	NOT RUN	N/A	N/A	N/A
+FR-02	Access the dashboard and continue onboarding	Must have	NOT RUN	N/A	N/A	N/A
+FR-03	Set up profile and country	Must have	NOT RUN	N/A	N/A	N/A
+FR-04	Complete regional identity verification and liveness	Must have	NOT RUN	N/A	N/A	N/A
+FR-05	Display and maintain verification status	Must have	NOT RUN	N/A	N/A	N/A
+FR-06	Enforce verification and financial eligibility	Must have	NOT RUN	N/A	N/A	N/A
+FR-07	Provision a dedicated salary collection account	Must have	NOT RUN	N/A	N/A	N/A
+FR-08	Set and manage expected salary date	Must have	NOT RUN	N/A	N/A	N/A
+FR-09	Create and manage Wallets	Must have	NOT RUN	N/A	N/A	N/A
+FR-10	View Wallet details and activity	Must have	NOT RUN	N/A	N/A	N/A
+FR-11	Move money from a Wallet back to the salary account	Should have (conditional)	NOT RUN	N/A	N/A	N/A
+FR-12	Add and manage Beneficiaries	Must have	NOT RUN	N/A	N/A	N/A
+FR-13	View Beneficiary details	Must have	NOT RUN	N/A	N/A	N/A
+FR-14	Create a split rule	Must have	NOT RUN	N/A	N/A	N/A
+FR-15	Configure allocation and priority	Must have	NOT RUN	N/A	N/A	N/A
+FR-16	Review and activate a split rule	Must have	NOT RUN	N/A	N/A	N/A
+FR-17	View and manage split rules	Must have	NOT RUN	N/A	N/A	N/A
+FR-18	Execute automatic and manual splits	Must have	NOT RUN	N/A	N/A	N/A
+FR-19	Handle insufficient funds and remaining salary	Must have	NOT RUN	N/A	N/A	N/A
+FR-20	View split execution history and details	Must have	NOT RUN	N/A	N/A	N/A
+FR-21	View the dashboard	Must have	NOT RUN	N/A	N/A	N/A
+FR-22	View transaction history	Must have	NOT RUN	N/A	N/A	N/A
+FR-23	View transaction details and receipts	Must have	NOT RUN	N/A	N/A	N/A
+FR-24	Manage notification preferences	Must have	NOT RUN	N/A	N/A	N/A
+FR-25	Manage profile, salary account and settings	Must have	NOT RUN	N/A	N/A	N/A
+FR-26	Protect user data and enforce access controls	Must have	NOT RUN	N/A	N/A	N/A
+FR-27	Maintain an accurate double-entry ledger	Must have	NOT RUN	N/A	N/A	N/A
+FR-28	Prevent duplicate execution and handle transfer failures safely	Must have	NOT RUN	N/A	N/A	N/A
+FR-29	Authenticate and manage admin access	Must have	NOT RUN	N/A	N/A	N/A
+FR-30	View platform users and user details	Must have	NOT RUN	N/A	N/A	N/A
+FR-31	View salary transactions and destination configuration	Must have	NOT RUN	N/A	N/A	N/A
+FR-32	Initiate and review salary pay-ins	Must have	NOT RUN	N/A	N/A	N/A
+FR-33	Manage admin profile and settings	Must have	NOT RUN	N/A	N/A	N/A
