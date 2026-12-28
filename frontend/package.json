@@ -35,5 +35,9 @@
     "oxlint": "^1.97.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.3"
+  },
+  "overrides": {
+    "sharp": "0.35.6",
+    "tar": "8.2.3"
   }
 }
