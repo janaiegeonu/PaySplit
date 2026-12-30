@@ -2,7 +2,7 @@ import {isDate,TxError} from './transaction-api'
 export type Period={from:string;to:string}
 export type Movement={postedAt:string;reference:string;type:string;debit:bigint;credit:bigint;balance:bigint}
 export type Statement={period:Period;opening:bigint;debits:bigint;credits:bigint;closing:bigint;rows:Movement[];checkedAt:string;csv:Blob}
-const title='PaySplit local synthetic statement - no real funds'
+const title='PaySplit sandbox statement - no real funds'
 const scope='Combined salary and wallet liabilities; posted sandbox journals only'
 const maximum=8*1024*1024
 export function validatePeriod(p:Period){if(!isDate(p.from)||!isDate(p.to)||p.from>p.to||(Date.parse(p.to)-Date.parse(p.from))/86400000>=366)throw new Error('Choose a valid inclusive period of no more than 366 days.');return new URLSearchParams({from:p.from,to:p.to}).toString()}
