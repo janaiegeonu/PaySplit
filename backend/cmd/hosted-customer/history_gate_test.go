@@ -25,7 +25,7 @@ func TestHistoryGate(t *testing.T) {
 			}
 		}
 	}
-	for _, p := range []string{"/api/admin/users", "/api/salary-account", "/api/split-executions/manual/confirm", "/api/transactions/invalid", "/api/transactions/" + id + "/receipt/extra", "/api/notifications/read-all", "/webhooks/flutterwave"} {
+	for _, p := range []string{"/api/admin/users", "/api/salary-account", "/api/split-executions/manual/confirm", "/api/transactions/invalid", "/api/transactions/" + id + "/receipt/extra", "/webhooks/flutterwave"} {
 		if routeAllowed("GET", p) || routeAllowed("POST", p) {
 			t.Fatalf("unexpected route: %s", p)
 		}

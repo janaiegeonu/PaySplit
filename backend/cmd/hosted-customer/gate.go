@@ -102,7 +102,19 @@ func historyRead(method, path string) bool {
 	}
 	return false
 }
+
+var notificationClaimID = regexp.MustCompile(`^(salary|split|allocation):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 func routeAllowed(method, path string) bool {
+	if method == http.MethodPost && path == "/api/notifications/read-all" {
+		return true
+	}
+	if method == http.MethodPost && strings.HasPrefix(path, "/api/notifications/") {
+		parts := strings.Split(strings.TrimPrefix(path, "/api/notifications/"), "/")
+		if len(parts) == 2 && parts[1] == "claim" && notificationClaimID.MatchString(parts[0]) {
+			return true
+		}
+	}
 	if historyRead(method, path) {
 		return true
 	}

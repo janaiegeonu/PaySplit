@@ -127,6 +127,15 @@ func TestNotificationCenterPostgres(t *testing.T) {
 	if _, e = markRead(ctx, tx, other.String(), id); !errors.Is(e, ErrNotFound) {
 		t.Fatal("foreign mark", e)
 	}
+	if won, err := claimRead(ctx, tx, other.String(), id); err != nil || won {
+		t.Fatal("foreign claim", won, err)
+	}
+	if won, err := claimRead(ctx, tx, owner, id); err != nil || !won {
+		t.Fatal("first claim", won, err)
+	}
+	if won, err := claimRead(ctx, tx, owner, id); err != nil || won {
+		t.Fatal("repeated claim", won, err)
+	}
 	first, e := markRead(ctx, tx, owner, id)
 	if e != nil {
 		t.Fatal(e)

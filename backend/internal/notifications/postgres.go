@@ -86,6 +86,15 @@ func markRead(ctx context.Context, q queryer, u, id string) (time.Time, error) {
 	}
 	return at, e
 }
+
+// The existing (user_id,event_id) primary key arbitrates concurrent devices.
+func claimRead(ctx context.Context, q queryer, u, id string) (bool, error) {
+	tag, err := q.Exec(ctx, `INSERT INTO notification_reads(user_id,event_id) SELECT e.user_id,e.event_id`+visible+` AND e.event_id=$2 AND r.read_at IS NULL ON CONFLICT(user_id,event_id) DO NOTHING`, u, id)
+	return err == nil && tag.RowsAffected() == 1, err
+}
+func (s postgresStore) Claim(ctx context.Context, u, id string) (bool, error) {
+	return claimRead(ctx, s.pool, u, id)
+}
 func markAllRead(ctx context.Context, q queryer, u string) (int64, error) {
 	tag, e := q.Exec(ctx, `INSERT INTO notification_reads(user_id,event_id) SELECT e.user_id,e.event_id`+visible+` AND r.read_at IS NULL ON CONFLICT(user_id,event_id) DO NOTHING`, u)
 	return tag.RowsAffected(), e
@@ -109,6 +118,7 @@ func RegisterRoutes(router chi.Router, pool *pgxpool.Pool, env string, requireAu
 	})
 	router.With(requireAuth).Get("/api/notifications", h.List)
 	router.With(requireAuth).Post("/api/notifications/read-all", h.ReadAll)
+	router.With(requireAuth).Post("/api/notifications/{notificationID}/claim", func(w http.ResponseWriter, r *http.Request) { h.Claim(w, r, chi.URLParam(r, "notificationID")) })
 	router.With(requireAuth).Post("/api/notifications/{notificationID}/read", func(w http.ResponseWriter, r *http.Request) { h.Read(w, r, chi.URLParam(r, "notificationID")) })
 	router.With(requireAuth).Get("/api/notification-preferences", h.GetPreferences)
 	router.With(requireAuth).Put("/api/notification-preferences", h.PutPreferences)
@@ -156,6 +166,7 @@ func RegisterHostedPreferenceRoutes(router chi.Router, pool *pgxpool.Pool, env, 
 	r := router.With(requireAuth)
 	r.Get("/api/notification-preferences", h.GetPreferences)
 	r.Put("/api/notification-preferences", protect(h.PutPreferences))
-	// Read-state writes are intentionally not registered until the UI exposes them.
+	r.Post("/api/notifications/{notificationID}/claim", protect(func(w http.ResponseWriter, r *http.Request) { h.Claim(w, r, chi.URLParam(r, "notificationID")) }))
+	r.Post("/api/notifications/read-all", protect(h.ReadAll))
 	return nil
 }

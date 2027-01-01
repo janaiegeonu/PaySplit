@@ -242,6 +242,40 @@ func (h *Handler) Read(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	reply(w, 200, map[string]any{"id": id, "readAt": at})
 }
+
+// Claim consumes an unread event once for this account, across all sessions.
+// An already-read, hidden or foreign event never grants permission to announce.
+func (h *Handler) Claim(w http.ResponseWriter, r *http.Request, id string) {
+	u, ok := h.user(w, r)
+	if !ok || !noQuery(w, r) {
+		return
+	}
+	if !eventID.MatchString(id) {
+		reject(w, 404, "Notification not found")
+		return
+	}
+	m, ok := readBooleans(w, r, "confirm")
+	if !ok {
+		return
+	}
+	if !m["confirm"] {
+		reject(w, 400, "Explicit confirmation is required")
+		return
+	}
+	s, ok := h.store.(interface {
+		Claim(context.Context, string, string) (bool, error)
+	})
+	if !ok {
+		reject(w, 500, "Notification claim unavailable")
+		return
+	}
+	claimed, err := s.Claim(r.Context(), u, id)
+	if err != nil {
+		reject(w, 500, "Unable to update notification")
+		return
+	}
+	reply(w, 200, map[string]bool{"claimed": claimed})
+}
 func (h *Handler) ReadAll(w http.ResponseWriter, r *http.Request) {
 	u, ok := h.user(w, r)
 	if !ok || !noQuery(w, r) {

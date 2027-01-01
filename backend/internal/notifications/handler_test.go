@@ -37,6 +37,42 @@ func (m *mock) MarkRead(_ context.Context, u, id string) (time.Time, error) {
 	return time.Unix(123, 0).UTC(), nil
 }
 func (m *mock) MarkAllRead(context.Context, string) (int64, error) { m.calls++; return 2, nil }
+
+type claimMock struct {
+	mock
+	claimed bool
+}
+
+func (m *claimMock) Claim(_ context.Context, u, id string) (bool, error) {
+	if u != user || id != event || m.claimed {
+		return false, nil
+	}
+	m.claimed = true
+	return true, nil
+}
+func TestNotificationClaim(t *testing.T) {
+	m := &claimMock{}
+	h := NewHandler(m, func(r *http.Request) (string, bool) { return user, r.Header.Get("X-Test-Auth") == "yes" })
+	run := func(id, body string, auth bool, status int, want string) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if auth {
+			r.Header.Set("X-Test-Auth", "yes")
+		}
+		w := httptest.NewRecorder()
+		h.Claim(w, r, id)
+		if w.Code != status || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("status %d body %s", w.Code, w.Body.String())
+		}
+	}
+	run(event, `{"confirm":true}`, false, 401, "Authentication")
+	run(event, `{"confirm":false}`, true, 400, "confirmation")
+	run("salary:invalid", `{"confirm":true}`, true, 404, "not found")
+	run("salary:33333333-3333-3333-3333-333333333333", `{"confirm":true}`, true, 200, `"claimed":false`)
+	run(event, `{"confirm":true}`, true, 200, `"claimed":true`)
+	run(event, `{"confirm":true}`, true, 200, `"claimed":false`)
+}
 func TestNotificationFilters(t *testing.T) {
 	for _, s := range []string{"limit=0", "limit=101", "offset=-1", "offset=100001", "limit=1&limit=2", "unreadOnly=1", "userId=bad", "%xx"} {
 		if _, e := parseFilter(s); e == nil {
