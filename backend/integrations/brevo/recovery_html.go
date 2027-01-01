@@ -15,7 +15,7 @@ func recoveryHTML(link, base string, changed bool) string {
 	if changed {
 		title = "Your password has been reset"
 		introduction = "Your PaySplit password has been successfully reset. Previous sessions have been signed out to protect your account."
-		action = `<table role="presentation" cellspacing="0" cellpadding="0" width="100%"><tr><td align="center" bgcolor="#087c78" style="border-radius:12px;"><a href="` + html.EscapeString(base+"/auth.html?mode=login") + `" style="display:block;padding:17px 22px;color:#ffffff;font-size:16px;font-weight:bold;text-decoration:none;">Sign in to PaySplit</a></td></tr></table>`
+		action = `<table role="presentation" cellspacing="0" cellpadding="0" width="100%"><tr><td align="center" bgcolor="#087c78" style="border-radius:12px;"><a href="` + html.EscapeString(base+"/login") + `" style="display:block;padding:17px 22px;color:#ffffff;font-size:16px;font-weight:bold;text-decoration:none;">Sign in to PaySplit</a></td></tr></table>`
 		boxTitle = "Account security update"
 		boxText = "Your previous password is no longer valid. Sign in using your new password."
 		warning = "If you did not make this change, contact the PaySplit assessment operator promptly and secure your email account."

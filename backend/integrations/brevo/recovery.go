@@ -18,12 +18,12 @@ func (s *HTTPSender) SendRecovery(ctx context.Context, recipient, token string, 
 		if token != "" {
 			return errors.New("unexpected recovery token")
 		}
-		return s.sendBody(ctx, a.Address, "Your PaySplit password was changed", "htmlContent", recoveryHTML("", s.base, true))
+		return s.sendBrandedRecovery(ctx, a.Address, "Your PaySplit password was changed", "", true)
 	}
 	b, e := base64.RawURLEncoding.Strict().DecodeString(token)
 	if e != nil || len(b) != 32 || base64.RawURLEncoding.EncodeToString(b) != token || strings.ContainsAny(token, "\r\n") {
 		return errors.New("invalid recovery token")
 	}
-	link := s.base + "/recover.html#token=" + url.QueryEscape(token)
-	return s.sendBody(ctx, a.Address, "Reset your PaySplit password", "htmlContent", recoveryHTML(link, s.base, false))
+	link := s.base + "/recover#token=" + url.QueryEscape(token)
+	return s.sendBrandedRecovery(ctx, a.Address, "Reset your PaySplit password", link, false)
 }
